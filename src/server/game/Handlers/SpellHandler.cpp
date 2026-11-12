@@ -238,7 +238,7 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
     }
 
     // Forever single button: the button casts the rotation spell it stands for right now
-    if (spellInfo->Id == ForeverSingleButton::SpellId)
+    if (ForeverSingleButton::IsButton(spellInfo->Id))
     {
         Unit* target = ObjectAccessor::GetUnit(*_player, castRequest.Cast.Target.Unit);
         if (!target)

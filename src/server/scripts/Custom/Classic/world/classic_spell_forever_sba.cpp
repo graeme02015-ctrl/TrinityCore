@@ -16,7 +16,7 @@
  */
 
 // Forever single button (ForeverSingleButton.h): ".sba" casts the next rotation spell at the selected unit, so a macro whose
-// only line is ".sba" works as the button without the client knowing spell 1500000. ".sba debug" also names the picked spell.
+// only line is ".sba" works as the button without the client knowing spell 1500000 or 1500001. ".sba debug" also names the picked spell.
 
 #include "Chat.h"
 #include "ChatCommand.h"
@@ -61,7 +61,7 @@ public:
         if (!spellInfo)
         {
             if (debug)
-                handler->SendSysMessage("Single button: this character knows no spell of the list.");
+                handler->SendSysMessage("Single button: nothing on this class's list is usable now.");
             return true;
         }
 
