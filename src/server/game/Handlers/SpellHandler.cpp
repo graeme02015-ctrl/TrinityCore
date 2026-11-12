@@ -240,6 +240,13 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
     // Forever single button: the button casts the rotation spell it stands for right now
     if (ForeverSingleButton::IsButton(spellInfo->Id))
     {
+        // A press during a channel (Volley) is dropped, the channel runs its full time
+        if (ForeverSingleButton::Channeling(_player))
+        {
+            Spell::SendCastResult(_player, spellInfo, {}, castRequest.Cast.CastID, SPELL_FAILED_DONT_REPORT);
+            return;
+        }
+
         Unit* target = ObjectAccessor::GetUnit(*_player, castRequest.Cast.Target.Unit);
         if (!target)
             target = _player->GetSelectedUnit();
@@ -255,8 +262,21 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
         }
 
         castRequest.Cast.SpellID = int32(pickedInfo->Id);
-        castRequest.Cast.Target.Unit = target->GetGUID();
-        castRequest.Cast.Target.Flags |= TARGET_FLAG_UNIT;
+        ForeverSingleButton::BeforeCast(_player, pickedInfo);
+
+        if (ForeverSingleButton::IsGroundSpell(pickedInfo))
+        {
+            // Ground spell (Volley): aimed at the spot the target stands on
+            castRequest.Cast.Target.Unit.Clear();
+            castRequest.Cast.Target.Flags = TARGET_FLAG_DEST_LOCATION;
+            castRequest.Cast.Target.DstLocation.emplace();
+            castRequest.Cast.Target.DstLocation->Location.Pos.Relocate(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+        }
+        else
+        {
+            castRequest.Cast.Target.Unit = target->GetGUID();
+            castRequest.Cast.Target.Flags |= TARGET_FLAG_UNIT;
+        }
         spellInfo = pickedInfo;
     }
 

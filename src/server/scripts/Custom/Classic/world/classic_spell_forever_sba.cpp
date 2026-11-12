@@ -16,7 +16,7 @@
  */
 
 // Forever single button (ForeverSingleButton.h): ".sba" casts the next rotation spell at the selected unit, so a macro whose
-// only line is ".sba" works as the button without the client knowing spell 1500000 or 1500001. ".sba debug" also names the picked spell.
+// only line is ".sba" works as the button without the client knowing spell 1500000, 1500001 or 1500002. ".sba debug" also names the picked spell.
 
 #include "Chat.h"
 #include "ChatCommand.h"
@@ -48,6 +48,9 @@ public:
         Player* player = handler->GetPlayer();
         bool const debug = mode && *mode == "debug";
 
+        if (ForeverSingleButton::Channeling(player))
+            return true;
+
         Unit* target = player->GetSelectedUnit();
         if (!target)
         {
@@ -65,7 +68,10 @@ public:
             return true;
         }
 
-        SpellCastResult const result = player->CastSpell(target, picked);
+        ForeverSingleButton::BeforeCast(player, spellInfo);
+        SpellCastResult const result = ForeverSingleButton::IsGroundSpell(spellInfo)
+            ? player->CastSpell(target->GetPosition(), picked)
+            : player->CastSpell(target, picked);
         if (debug)
             handler->PSendSysMessage("Single button: %s (%u), cast result %u.", (*spellInfo->SpellName)[handler->GetSessionDbcLocale()], picked, uint32(result));
         return true;

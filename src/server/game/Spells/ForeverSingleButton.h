@@ -18,14 +18,18 @@
 #ifndef TRINITY_FOREVER_SINGLE_BUTTON_H
 #define TRINITY_FOREVER_SINGLE_BUTTON_H
 
+#include "CellImpl.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
+#include "Pet.h"
 #include "Player.h"
 #include "SharedDefines.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 
-// Forever single button: one button that stands for the next spell of a fixed priority list. Spells 1500000 (Destruction warlock)
-// and 1500001 (Protection warrior) (hotfix rows only, they never cast themselves) are swapped for the picked spell when the client
+// Forever single button: one button that stands for the next spell of a fixed priority list. Spells 1500000 (Destruction warlock),
+// 1500001 (Protection warrior), 1500002 (Hunter) and 1500003 (Arcane Fire mage) (hotfix rows only, they never cast themselves) are swapped for the picked spell when the client
 // asks to cast them (WorldSession::HandleCastSpellOpcode), and ".sba" casts the picked spell at the selected unit. Either way the
 // picked spell casts as if its own button was pressed. The list is chosen by the character's class.
 namespace ForeverSingleButton
@@ -33,7 +37,52 @@ namespace ForeverSingleButton
     constexpr uint32 SpellId = 1500000;         // Destruction warlock button
     constexpr uint32 WarriorSpellId = 1500001;  // Protection warrior button
 
-    inline bool IsButton(uint32 spellId) { return spellId == SpellId || spellId == WarriorSpellId; }
+    constexpr uint32 HunterSpellId = 1500002;   // Hunter button
+
+    constexpr uint32 MageSpellId = 1500003;     // Arcane Fire mage button
+
+    inline bool IsButton(uint32 spellId) { return spellId == SpellId || spellId == WarriorSpellId || spellId == HunterSpellId || spellId == MageSpellId; }
+
+    // A press while a channel runs (Volley) does nothing, so the button never cuts the channel short.
+    inline bool Channeling(Player const* caster) { return caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr; }
+
+    // Whether the spell is aimed at a spot on the ground. The button then casts it at the target's position, no circle to place.
+    inline bool IsGroundSpell(SpellInfo const* spellInfo) { return (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION) != 0; }
+
+    // Called just before the picked spell is cast: a channel (Volley) first stops Auto Shot, whose shots would cut the channel short.
+    // The hunter list starts Auto Shot again on the first press after the channel.
+    inline void BeforeCast(Player* caster, SpellInfo const* spellInfo)
+    {
+        if (spellInfo->IsChanneled() && caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+            caster->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+    }
+
+    // Live enemies within radius of the target (the target included) that fight the caster or the pet and are not under a
+    // crowd control that damage breaks. 2 or more makes the button use its area spells. With opener, a caster who is not fighting yet
+    // also counts the hostile ones that stand there, so a pull can start with the area spell.
+    inline std::vector<Unit*> Enemies(Player* caster, Unit const* target, float radius, bool opener = false)
+    {
+        std::vector<Unit*> units;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(target, caster, radius);
+        Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(target, units, check);
+        Cell::VisitAllObjects(target, searcher, radius);
+
+        Pet const* pet = caster->GetPet();
+        std::erase_if(units, [&](Unit const* unit)
+        {
+            if (!unit->IsAlive() || unit->HasBreakableByDamageCrowdControlAura())
+                return true;
+            if (unit == target || unit->IsInCombatWith(caster) || (pet && unit->IsInCombatWith(pet)))
+                return false;
+            return !(opener && !caster->IsInCombat() && unit->IsHostileTo(caster));
+        });
+        return units;
+    }
+
+    inline uint32 CountEnemies(Player* caster, Unit const* target, float radius)
+    {
+        return uint32(Enemies(caster, target, radius).size());
+    }
 
     // Whether the caster could cast the spell right now as far as the spell itself is concerned (the target, range and line of sight
     // are the cast's own business): off cooldown, right stance, aura state, required item, reagents and the power cost. A press then
@@ -67,8 +116,22 @@ namespace ForeverSingleButton
         return true;
     }
 
+    // Whether the spell's aura should be put on the unit now: the unit does not carry it (the caster's own, or anyone's with anyCaster)
+    // and is not immune to the spell or its school. An immune enemy is skipped, the button never retries a spell that cannot land.
+    inline bool NeedsAura(Player* caster, Unit const* unit, uint32 spellId, bool anyCaster = false)
+    {
+        if (anyCaster ? unit->HasAura(spellId) : unit->HasAura(spellId, caster->GetGUID()))
+            return false;
+
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+        if (!spellInfo)
+            return false;
+
+        return !unit->IsImmunedToSpell(spellInfo, 0xFFFFFFFFu, caster) && !unit->IsImmunedToDamage(caster, spellInfo);
+    }
+
     // Destruction warlock.
-    inline uint32 PickWarlock(Player* caster, Unit const* target)
+    inline uint32 PickWarlock(Player* caster, Unit*& target)
     {
         auto active = [caster](uint32 firstRank) -> uint32
         {
@@ -84,8 +147,35 @@ namespace ForeverSingleButton
         // Corruption, Immolate, Curse of Agony: when the target does not carry the caster's own
         for (uint32 firstRank : { 172u, 348u, 980u })
             if (uint32 const spellId = active(firstRank))
-                if (!target->HasAura(spellId, caster->GetGUID()))
+                if (NeedsAura(caster, target, spellId))
                     return spellId;
+
+        // The same three on every other enemy near the target that fights the caster or the pet: the cast goes to that enemy (target is
+        // changed for the caller), the player's selection stays. Only enemies the cast can reach: in front, in sight, in range, mana there.
+        for (Unit* enemy : Enemies(caster, target, 30.0f))
+        {
+            if (enemy == target || !caster->HasInArc(float(M_PI), enemy) || !caster->IsWithinLOSInMap(enemy))
+                continue;
+
+            for (uint32 firstRank : { 172u, 348u, 980u })
+            {
+                uint32 const spellId = active(firstRank);
+                if (!spellId || !NeedsAura(caster, enemy, spellId) || !Usable(caster, spellId))
+                    continue;
+
+                SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+                if (caster->GetDistance(enemy) > spellInfo->GetMaxRange(false, caster))
+                    continue;
+
+                target = enemy;
+                return spellId;
+            }
+        }
+
+        // Rain of Fire: with 3 or more enemies around the target, cast at the target's feet (a press during the channel does nothing)
+        if (uint32 const spellId = active(5740u))
+            if (Usable(caster, spellId) && CountEnemies(caster, target, 8.0f) >= 3)
+                return spellId;
 
         // Shadowburn: when off cooldown and a Soul Shard is in the bags (a cast without one only fails)
         if (uint32 const spellId = active(17877u))
@@ -136,7 +226,7 @@ namespace ForeverSingleButton
         // Demoralizing Shout, Rend: when the target does not carry the caster's own
         for (uint32 firstRank : { 1160u, 772u })
             if (uint32 const spellId = pick(firstRank))
-                if (!target->HasAura(spellId, caster->GetGUID()))
+                if (NeedsAura(caster, target, spellId))
                     return spellId;
 
         // Shield Block, Thunder Clap, Shield Slam
@@ -147,8 +237,123 @@ namespace ForeverSingleButton
         return 0;
     }
 
+    // Hunter. First ranks (given by Teddy from Forever).
+    // Order: Hunter's Mark (target lacks it), then with 2 or more enemies around the target Multi-Shot when ready, else Volley at the
+    // target (Auto Shot is stopped for the channel and started again after it); otherwise Serpent Sting (target lacks the caster's own), Arcane Shot, Aimed Shot, Sniper Shot.
+    namespace Hunter
+    {
+        constexpr uint32 HuntersMark  = 1130;
+        constexpr uint32 SerpentSting = 1978;
+        constexpr uint32 ArcaneShot   = 3044;
+        constexpr uint32 AimedShot    = 19434;
+        constexpr uint32 SniperShot   = 1310687;
+        constexpr uint32 MultiShot    = 2643;
+        constexpr uint32 Volley       = 1510;
+        constexpr uint32 AutoShot     = 75;
+        constexpr float AreaRadius    = 8.0f;
+    }
+
+    inline uint32 PickHunter(Player* caster, Unit const* target)
+    {
+        auto pick = [caster](uint32 firstRank) -> uint32
+        {
+            if (!firstRank)
+                return 0;
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
+        };
+
+        // Hunter's Mark: when the target carries none (anyone's, a target holds one mark)
+        if (uint32 const spellId = pick(Hunter::HuntersMark))
+            if (NeedsAura(caster, target, spellId, true))
+                return spellId;
+
+        // 2 or more enemies: Multi-Shot when ready, else Volley
+        bool const area = CountEnemies(caster, target, Hunter::AreaRadius) >= 2;
+        uint32 const multiShot = area ? pick(Hunter::MultiShot) : 0;
+        if (area && !multiShot)
+            if (uint32 const spellId = pick(Hunter::Volley))
+                return spellId;
+
+        // Auto Shot: started when it is not running (a Volley stops it, see BeforeCast). It has no global cooldown.
+        if (!caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && caster->HasActiveSpell(Hunter::AutoShot))
+            return Hunter::AutoShot;
+
+        if (multiShot)
+            return multiShot;
+
+        // Serpent Sting: when the target does not carry the caster's own
+        if (uint32 const spellId = pick(Hunter::SerpentSting))
+            if (NeedsAura(caster, target, spellId))
+                return spellId;
+
+        for (uint32 firstRank : { Hunter::ArcaneShot, Hunter::AimedShot, Hunter::SniperShot })
+            if (uint32 const spellId = pick(firstRank))
+                return spellId;
+
+        return 0;
+    }
+
+    // Arcane Fire mage. First ranks (given by Teddy from Forever; Missile Barrage's proc aura is the Season of Discovery id, assumed).
+    // 2 or more enemies around the target: Flamestrike at the target when the caster's own is not burning there, then Arcane Explosion
+    // when an enemy stands close enough to the caster. Otherwise: Pyroblast as the opener (caster not fighting yet) and at 3 stacks of
+    // Heating Up, Fire Blast, Arcane Wrath, Arcane Missiles with Missile Barrage, Arcane Blast.
+    namespace Mage
+    {
+        constexpr uint32 Pyroblast          = 11366;
+        constexpr uint32 ArcaneBlast        = 400574;
+        constexpr uint32 HeatingUp          = 400624;
+        constexpr uint32 FireBlast          = 2136;
+        constexpr uint32 ArcaneWrath        = 1326079;
+        constexpr uint32 ArcaneMissiles     = 5143;
+        constexpr uint32 MissileBarrageProc = 400589;
+        constexpr uint32 Flamestrike        = 2120;
+        constexpr uint32 ArcaneExplosion    = 1449;
+        constexpr float AreaRadius          = 8.0f;
+        constexpr float ExplosionRadius     = 10.0f;
+    }
+
+    inline uint32 PickMage(Player* caster, Unit const* target)
+    {
+        auto pick = [caster](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
+        };
+
+        if (Enemies(caster, target, Mage::AreaRadius, true).size() >= 2)
+        {
+            // Flamestrike: when the caster's own fire is not on the ground (or on the target) already
+            if (uint32 const spellId = pick(Mage::Flamestrike))
+                if (!caster->GetDynObject(spellId) && !caster->GetAreaTrigger(spellId) && !target->HasAura(spellId, caster->GetGUID()))
+                    return spellId;
+
+            // Arcane Explosion: it bursts around the caster, so only with an enemy in its reach
+            if (uint32 const spellId = pick(Mage::ArcaneExplosion))
+                if (!Enemies(caster, caster, Mage::ExplosionRadius).empty())
+                    return spellId;
+        }
+
+        // Pyroblast: the opener, and at 3 stacks of Heating Up
+        if (!caster->IsInCombat() || caster->GetAuraCount(Mage::HeatingUp) >= 3)
+            if (uint32 const spellId = pick(Mage::Pyroblast))
+                return spellId;
+
+        for (uint32 firstRank : { Mage::FireBlast, Mage::ArcaneWrath })
+            if (uint32 const spellId = pick(firstRank))
+                return spellId;
+
+        // Arcane Missiles: with Missile Barrage
+        if (caster->HasAura(Mage::MissileBarrageProc))
+            if (uint32 const spellId = pick(Mage::ArcaneMissiles))
+                return spellId;
+
+        return pick(Mage::ArcaneBlast);
+    }
+
     // The spell to cast at target now, 0 when the character has none. Spell ids are the first ranks, the active rank is cast.
-    inline uint32 Pick(Player* caster, Unit const* target)
+    // target may be changed to another enemy the spell should go to (warlock DoT spreading).
+    inline uint32 Pick(Player* caster, Unit*& target)
     {
         if (!caster || !target)
             return 0;
@@ -157,6 +362,8 @@ namespace ForeverSingleButton
         {
             case CLASS_WARLOCK: return PickWarlock(caster, target);
             case CLASS_WARRIOR: return PickWarrior(caster, target);
+            case CLASS_HUNTER: return PickHunter(caster, target);
+            case CLASS_MAGE: return PickMage(caster, target);
             default: return 0;
         }
     }
