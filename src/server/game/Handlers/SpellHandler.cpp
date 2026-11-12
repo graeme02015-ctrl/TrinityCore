@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "DeathRecap.h"
+#include "ForeverSingleButton.h"
 #include "AreaTrigger.h"
 #include "AreaTriggerPackets.h"
 #include "CollectionMgr.h"
@@ -234,6 +235,29 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
     {
         TC_LOG_ERROR("network", "WorldSession::HandleCastSpellOpcode: attempted to cast a non-existing spell (Id: {})", castRequest.Cast.SpellID);
         return;
+    }
+
+    // Forever single button: the button casts the rotation spell it stands for right now
+    if (spellInfo->Id == ForeverSingleButton::SpellId)
+    {
+        Unit* target = ObjectAccessor::GetUnit(*_player, castRequest.Cast.Target.Unit);
+        if (!target)
+            target = _player->GetSelectedUnit();
+
+        SpellInfo const* pickedInfo = nullptr;
+        if (uint32 const picked = ForeverSingleButton::Pick(_player, target))
+            pickedInfo = sSpellMgr->GetSpellInfo(picked, _player->GetMap()->GetDifficultyID());
+
+        if (!pickedInfo)
+        {
+            Spell::SendCastResult(_player, spellInfo, {}, castRequest.Cast.CastID, SPELL_FAILED_BAD_TARGETS);
+            return;
+        }
+
+        castRequest.Cast.SpellID = int32(pickedInfo->Id);
+        castRequest.Cast.Target.Unit = target->GetGUID();
+        castRequest.Cast.Target.Flags |= TARGET_FLAG_UNIT;
+        spellInfo = pickedInfo;
     }
 
     // Classic 1.60: a rank the character has outgrown (stale action bar) casts the active higher rank
