@@ -29,7 +29,7 @@
 #include "SpellMgr.h"
 
 // Forever single button: one button that stands for the next spell of a fixed priority list. Spells 1500000 (Destruction warlock),
-// 1500001 (Protection warrior), 1500002 (Hunter) and 1500003 (Arcane Fire mage) (hotfix rows only, they never cast themselves) are swapped for the picked spell when the client
+// 1500001 (Protection warrior), 1500002 (Hunter), 1500003 (Arcane Fire mage) and 1500004 (Rogue) (hotfix rows only, they never cast themselves) are swapped for the picked spell when the client
 // asks to cast them (WorldSession::HandleCastSpellOpcode), and ".sba" casts the picked spell at the selected unit. Either way the
 // picked spell casts as if its own button was pressed. The list is chosen by the character's class.
 namespace ForeverSingleButton
@@ -41,7 +41,12 @@ namespace ForeverSingleButton
 
     constexpr uint32 MageSpellId = 1500003;     // Arcane Fire mage button
 
-    inline bool IsButton(uint32 spellId) { return spellId == SpellId || spellId == WarriorSpellId || spellId == HunterSpellId || spellId == MageSpellId; }
+    constexpr uint32 RogueSpellId = 1500004;    // Rogue button
+
+    inline bool IsButton(uint32 spellId)
+    {
+        return spellId == SpellId || spellId == WarriorSpellId || spellId == HunterSpellId || spellId == MageSpellId || spellId == RogueSpellId;
+    }
 
     // A press while a channel runs (Volley) does nothing, so the button never cuts the channel short.
     inline bool Channeling(Player const* caster) { return caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr; }
@@ -351,6 +356,53 @@ namespace ForeverSingleButton
         return pick(Mage::ArcaneBlast);
     }
 
+    // Rogue. First ranks (given by Teddy from Forever, all five present in Forever's SpellCooldowns export).
+    // Order: Blade Flurry (when its buff is not up), Slice and Dice (2 or more combo points and its buff not up), Eviscerate (5 combo
+    // points, or any points with the target at 30% health or lower), Shank (energy below 60), Sinister Strike.
+    // Combo points are the caster's POWER_COMBO_POINTS, and they belong to one enemy: UnitData ClassicComboTarget
+    // (Spell::EffectEnergize sets it, Player::Update clears it). Points held on another enemy count as none for this target.
+    namespace Rogue
+    {
+        constexpr uint32 BladeFlurry    = 13877;
+        constexpr uint32 SliceAndDice   = 5171;
+        constexpr uint32 Eviscerate     = 2098;
+        constexpr uint32 Shank          = 1329549;
+        constexpr uint32 SinisterStrike = 1752;
+    }
+
+    inline uint32 PickRogue(Player* caster, Unit const* target)
+    {
+        auto pick = [caster](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
+        };
+        int32 const comboPoints = caster->GetClassicComboTarget() == target->GetGUID() ? caster->GetPower(POWER_COMBO_POINTS) : 0;
+
+        // Blade Flurry: when the caster does not have it
+        if (uint32 const spellId = pick(Rogue::BladeFlurry))
+            if (!caster->HasAura(spellId))
+                return spellId;
+
+        // Slice and Dice: from 2 combo points, when the caster does not have it
+        if (comboPoints >= 2)
+            if (uint32 const spellId = pick(Rogue::SliceAndDice))
+                if (!caster->HasAura(spellId))
+                    return spellId;
+
+        // Eviscerate: at 5 combo points, or with any points once the target is at 30% health or lower
+        if (comboPoints >= 5 || (comboPoints >= 1 && target->GetHealthPct() <= 30.0f))
+            if (uint32 const spellId = pick(Rogue::Eviscerate))
+                return spellId;
+
+        // Shank: below 60 energy
+        if (caster->GetPower(POWER_ENERGY) < 60)
+            if (uint32 const spellId = pick(Rogue::Shank))
+                return spellId;
+
+        return pick(Rogue::SinisterStrike);
+    }
+
     // The spell to cast at target now, 0 when the character has none. Spell ids are the first ranks, the active rank is cast.
     // target may be changed to another enemy the spell should go to (warlock DoT spreading).
     inline uint32 Pick(Player* caster, Unit*& target)
@@ -364,6 +416,7 @@ namespace ForeverSingleButton
             case CLASS_WARRIOR: return PickWarrior(caster, target);
             case CLASS_HUNTER: return PickHunter(caster, target);
             case CLASS_MAGE: return PickMage(caster, target);
+            case CLASS_ROGUE: return PickRogue(caster, target);
             default: return 0;
         }
     }
