@@ -32,18 +32,21 @@
 // 1500001 (Protection warrior), 1500002 (Hunter), 1500003 (Arcane Fire mage) and 1500004 (Rogue) (hotfix rows only, they never cast themselves) are swapped for the picked spell when the client
 // asks to cast them (WorldSession::HandleCastSpellOpcode), and ".sba" casts the picked spell at the selected unit. Either way the
 // picked spell casts as if its own button was pressed. The list is chosen by the character's class.
+// 2026-11-14: the buttons sit on real, unused client test spells. The client only counts a learned spell as known (and shows it in
+// the spellbook) when the spell ID exists in its own data, so the first IDs (1500000-1500005, hotfix rows only) never appeared there.
+// Hotfix rows rename the test spells and replace their effect, see ALL_CHANGES.sql section 6.
 namespace ForeverSingleButton
 {
-    constexpr uint32 SpellId = 1500000;         // Destruction warlock button
-    constexpr uint32 WarriorSpellId = 1500001;  // Protection warrior button
+    constexpr uint32 SpellId = 6747;            // Destruction warlock button (client test spell "Test Combo")
+    constexpr uint32 WarriorSpellId = 6748;     // Protection warrior button ("Test Finishing")
 
-    constexpr uint32 HunterSpellId = 1500002;   // Hunter button
+    constexpr uint32 HunterSpellId = 448;       // Hunter button ("Editor test spell 2")
 
-    constexpr uint32 MageSpellId = 1500003;     // Arcane Fire mage button
+    constexpr uint32 MageSpellId = 260;         // Arcane Fire mage button ("Charm (TEST)")
 
-    constexpr uint32 RogueSpellId = 1500004;    // Rogue button
+    constexpr uint32 RogueSpellId = 18209;     // Rogue button ("Test Grow")
 
-    constexpr uint32 FuryWarriorSpellId = 1500005;  // Fury warrior button
+    constexpr uint32 FuryWarriorSpellId = 18210;  // Fury warrior button ("Test Shrink")
 
     inline bool IsButton(uint32 spellId)
     {
@@ -247,7 +250,7 @@ namespace ForeverSingleButton
     // Fury warrior. Rage is held x10 (Cleave 650 = 65 rage). The button never changes stance: Usable() skips what the current stance refuses
     // (Overpower and Execute are Battle Stance spells, Recklessness and Whirlwind Berserker Stance ones in classic) and the list runs on.
     // Order: Battle Shout (not on self), Recklessness, Death Wish, Sunder Armor (rage above 80, target under 5 stacks of it from anyone),
-    // Rend (target lacks the caster's own), Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
+    // Rend (target lacks the caster's own), Thunder Clap (target in melee range), Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
     namespace Fury
     {
         constexpr uint32 BattleShout  = 6673;
@@ -255,6 +258,7 @@ namespace ForeverSingleButton
         constexpr uint32 DeathWish    = 12328;
         constexpr uint32 SunderArmor  = 7386;
         constexpr uint32 Rend         = 772;
+        constexpr uint32 ThunderClap  = 6343;
         constexpr uint32 Execute      = 5308;
         constexpr uint32 Cleave       = 20569;   // as given by Teddy (the last classic rank); the first rank 845 is tried as well
         constexpr uint32 CleaveFirst  = 845;
@@ -295,6 +299,11 @@ namespace ForeverSingleButton
         // Rend: when the target does not carry the caster's own
         if (uint32 const spellId = pick(Fury::Rend))
             if (NeedsAura(caster, target, spellId))
+                return spellId;
+
+        // Thunder Clap: it bursts around the caster, so only with the target in melee range
+        if (caster->IsWithinMeleeRange(target))
+            if (uint32 const spellId = pick(Fury::ThunderClap))
                 return spellId;
 
         // Execute: target below 20% health
