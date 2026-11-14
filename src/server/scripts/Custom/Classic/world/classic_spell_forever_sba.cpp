@@ -43,10 +43,12 @@ public:
         return commandTable;
     }
 
-    static bool HandleSingleButtonCommand(ChatHandler* handler, Optional<std::string_view> mode)
+    static bool HandleSingleButtonCommand(ChatHandler* handler, Optional<std::string_view> mode, Optional<std::string_view> mode2)
     {
         Player* player = handler->GetPlayer();
-        bool const debug = mode && *mode == "debug";
+        bool const debug = (mode && *mode == "debug") || (mode2 && *mode2 == "debug");
+        // ".sba fury" forces the Fury warrior list (a warrior who knows both warrior buttons gets the Protection list otherwise)
+        bool const fury = (mode && *mode == "fury") || (mode2 && *mode2 == "fury");
 
         if (ForeverSingleButton::Channeling(player))
             return true;
@@ -59,7 +61,7 @@ public:
             return true;
         }
 
-        uint32 const picked = ForeverSingleButton::Pick(player, target);
+        uint32 const picked = ForeverSingleButton::Pick(player, target, fury ? ForeverSingleButton::FuryWarriorSpellId : 0);
         SpellInfo const* spellInfo = picked ? sSpellMgr->GetSpellInfo(picked, DIFFICULTY_NONE) : nullptr;
         if (!spellInfo)
         {

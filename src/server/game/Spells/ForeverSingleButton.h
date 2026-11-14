@@ -43,9 +43,11 @@ namespace ForeverSingleButton
 
     constexpr uint32 RogueSpellId = 1500004;    // Rogue button
 
+    constexpr uint32 FuryWarriorSpellId = 1500005;  // Fury warrior button
+
     inline bool IsButton(uint32 spellId)
     {
-        return spellId == SpellId || spellId == WarriorSpellId || spellId == HunterSpellId || spellId == MageSpellId || spellId == RogueSpellId;
+        return spellId == SpellId || spellId == WarriorSpellId || spellId == HunterSpellId || spellId == MageSpellId || spellId == RogueSpellId || spellId == FuryWarriorSpellId;
     }
 
     // A press while a channel runs (Volley) does nothing, so the button never cuts the channel short.
@@ -242,6 +244,77 @@ namespace ForeverSingleButton
         return 0;
     }
 
+    // Fury warrior. Rage is held x10 (Cleave 650 = 65 rage). The button never changes stance: Usable() skips what the current stance refuses
+    // (Overpower and Execute are Battle Stance spells, Recklessness and Whirlwind Berserker Stance ones in classic) and the list runs on.
+    // Order: Battle Shout (not on self), Recklessness, Death Wish, Sunder Armor (rage above 80, target under 5 stacks of it from anyone),
+    // Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
+    namespace Fury
+    {
+        constexpr uint32 BattleShout  = 6673;
+        constexpr uint32 Recklessness = 1719;
+        constexpr uint32 DeathWish    = 12328;
+        constexpr uint32 SunderArmor  = 7386;
+        constexpr uint32 Execute      = 5308;
+        constexpr uint32 Cleave       = 20569;   // as given by Teddy (the last classic rank); the first rank 845 is tried as well
+        constexpr uint32 CleaveFirst  = 845;
+        constexpr uint32 Overpower    = 7384;
+        constexpr uint32 Bloodthirst  = 23881;
+        constexpr uint32 Whirlwind    = 1680;
+        constexpr uint32 SunderStacks = 5;
+    }
+
+    inline uint32 PickFuryWarrior(Player* caster, Unit const* target)
+    {
+        auto pick = [caster](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
+        };
+        int32 const rage = caster->GetPower(POWER_RAGE);
+
+        // Battle Shout: when the caster does not carry it
+        if (uint32 const spellId = pick(Fury::BattleShout))
+            if (!caster->HasAura(spellId))
+                return spellId;
+
+        // Recklessness, Death Wish: when ready
+        for (uint32 firstRank : { Fury::Recklessness, Fury::DeathWish })
+            if (uint32 const spellId = pick(firstRank))
+                return spellId;
+
+        // Sunder Armor: above 80 rage, until the target has 5 stacks. Sunder from different players does not stack separately, so the
+        // stacks are counted whoever cast them (GetAuraCount sums the applications of the spell id on the unit, from any caster).
+        if (rage > 800)
+            if (uint32 const spellId = pick(Fury::SunderArmor))
+                if (target->GetAuraCount(spellId) < Fury::SunderStacks)
+                    if (SpellInfo const* sunderInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+                        if (!target->IsImmunedToSpell(sunderInfo, 0xFFFFFFFFu, caster) && !target->IsImmunedToDamage(caster, sunderInfo))
+                            return spellId;
+
+        // Execute: target below 20% health
+        if (target->GetHealthPct() < 20.0f)
+            if (uint32 const spellId = pick(Fury::Execute))
+                return spellId;
+
+        // Cleave: above 65 rage, and none queued for the next swing already
+        if (rage > 650 && !caster->GetCurrentSpell(CURRENT_MELEE_SPELL))
+            for (uint32 firstRank : { Fury::Cleave, Fury::CleaveFirst })
+                if (uint32 const spellId = pick(firstRank))
+                    return spellId;
+
+        // Overpower: below 30 rage (Usable checks the dodge aura state it needs)
+        if (rage < 300)
+            if (uint32 const spellId = pick(Fury::Overpower))
+                return spellId;
+
+        // Bloodthirst, Whirlwind
+        for (uint32 firstRank : { Fury::Bloodthirst, Fury::Whirlwind })
+            if (uint32 const spellId = pick(firstRank))
+                return spellId;
+
+        return 0;
+    }
+
     // Hunter. First ranks (given by Teddy from Forever).
     // Order: Hunter's Mark (target lacks it), then with 2 or more enemies around the target Multi-Shot when ready, else Volley at the
     // target (Auto Shot is stopped for the channel and started again after it); otherwise Serpent Sting (target lacks the caster's own), Arcane Shot, Aimed Shot, Sniper Shot.
@@ -357,7 +430,8 @@ namespace ForeverSingleButton
     }
 
     // Rogue. First ranks (given by Teddy from Forever, all five present in Forever's SpellCooldowns export).
-    // Order: Blade Flurry (when its buff is not up), Slice and Dice (2 or more combo points and its buff not up), Eviscerate (5 combo
+    // Order: Blade Flurry (when its buff is not up), Slice and Dice (2 or more combo points and its buff not up), Riposte (after a parry,
+    // its caster aura state, checked by Usable), Eviscerate (5 combo
     // points, or any points with the target at 30% health or lower), Shank (energy below 60), Sinister Strike.
     // Combo points are the caster's POWER_COMBO_POINTS, and they belong to one enemy: UnitData ClassicComboTarget
     // (Spell::EffectEnergize sets it, Player::Update clears it). Points held on another enemy count as none for this target.
@@ -365,9 +439,10 @@ namespace ForeverSingleButton
     {
         constexpr uint32 BladeFlurry    = 13877;
         constexpr uint32 SliceAndDice   = 5171;
+        constexpr uint32 Riposte        = 14251;
         constexpr uint32 Eviscerate     = 2098;
         constexpr uint32 Shank          = 1329549;
-        constexpr uint32 SinisterStrike = 1752;
+        constexpr uint32 Backstab       = 53;
     }
 
     inline uint32 PickRogue(Player* caster, Unit const* target)
@@ -390,6 +465,10 @@ namespace ForeverSingleButton
                 if (!caster->HasAura(spellId))
                     return spellId;
 
+        // Riposte: only usable for a few seconds after a parry (Usable checks the aura state)
+        if (uint32 const spellId = pick(Rogue::Riposte))
+            return spellId;
+
         // Eviscerate: at 5 combo points, or with any points once the target is at 30% health or lower
         if (comboPoints >= 5 || (comboPoints >= 1 && target->GetHealthPct() <= 30.0f))
             if (uint32 const spellId = pick(Rogue::Eviscerate))
@@ -400,12 +479,12 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Rogue::Shank))
                 return spellId;
 
-        return pick(Rogue::SinisterStrike);
+        return pick(Rogue::Backstab);
     }
 
     // The spell to cast at target now, 0 when the character has none. Spell ids are the first ranks, the active rank is cast.
     // target may be changed to another enemy the spell should go to (warlock DoT spreading).
-    inline uint32 Pick(Player* caster, Unit*& target)
+    inline uint32 Pick(Player* caster, Unit*& target, uint32 buttonId = 0)
     {
         if (!caster || !target)
             return 0;
@@ -413,7 +492,12 @@ namespace ForeverSingleButton
         switch (caster->GetClass())
         {
             case CLASS_WARLOCK: return PickWarlock(caster, target);
-            case CLASS_WARRIOR: return PickWarrior(caster, target);
+            case CLASS_WARRIOR:
+                // The Fury button picks the Fury list. Without a button (the .sba command) the Fury list is used when the warrior knows the Fury
+                // button and not the Protection one, else the Protection list.
+                if (buttonId == FuryWarriorSpellId || (!buttonId && caster->HasSpell(FuryWarriorSpellId) && !caster->HasSpell(WarriorSpellId)))
+                    return PickFuryWarrior(caster, target);
+                return PickWarrior(caster, target);
             case CLASS_HUNTER: return PickHunter(caster, target);
             case CLASS_MAGE: return PickMage(caster, target);
             case CLASS_ROGUE: return PickRogue(caster, target);

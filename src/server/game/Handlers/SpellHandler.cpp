@@ -252,7 +252,7 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
             target = _player->GetSelectedUnit();
 
         SpellInfo const* pickedInfo = nullptr;
-        if (uint32 const picked = ForeverSingleButton::Pick(_player, target))
+        if (uint32 const picked = ForeverSingleButton::Pick(_player, target, spellInfo->Id))
             pickedInfo = sSpellMgr->GetSpellInfo(picked, _player->GetMap()->GetDifficultyID());
 
         if (!pickedInfo)
