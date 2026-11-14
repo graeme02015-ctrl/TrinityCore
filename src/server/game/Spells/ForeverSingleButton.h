@@ -247,13 +247,14 @@ namespace ForeverSingleButton
     // Fury warrior. Rage is held x10 (Cleave 650 = 65 rage). The button never changes stance: Usable() skips what the current stance refuses
     // (Overpower and Execute are Battle Stance spells, Recklessness and Whirlwind Berserker Stance ones in classic) and the list runs on.
     // Order: Battle Shout (not on self), Recklessness, Death Wish, Sunder Armor (rage above 80, target under 5 stacks of it from anyone),
-    // Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
+    // Rend (target lacks the caster's own), Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
     namespace Fury
     {
         constexpr uint32 BattleShout  = 6673;
         constexpr uint32 Recklessness = 1719;
         constexpr uint32 DeathWish    = 12328;
         constexpr uint32 SunderArmor  = 7386;
+        constexpr uint32 Rend         = 772;
         constexpr uint32 Execute      = 5308;
         constexpr uint32 Cleave       = 20569;   // as given by Teddy (the last classic rank); the first rank 845 is tried as well
         constexpr uint32 CleaveFirst  = 845;
@@ -290,6 +291,11 @@ namespace ForeverSingleButton
                     if (SpellInfo const* sunderInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
                         if (!target->IsImmunedToSpell(sunderInfo, 0xFFFFFFFFu, caster) && !target->IsImmunedToDamage(caster, sunderInfo))
                             return spellId;
+
+        // Rend: when the target does not carry the caster's own
+        if (uint32 const spellId = pick(Fury::Rend))
+            if (NeedsAura(caster, target, spellId))
+                return spellId;
 
         // Execute: target below 20% health
         if (target->GetHealthPct() < 20.0f)
