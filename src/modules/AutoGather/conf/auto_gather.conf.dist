@@ -1,0 +1,66 @@
+[worldserver]
+
+###############################################################################
+# AutoGather module (port of AzerothCore mod-auto-gather)
+#
+# Copied to worldserver.conf.d/ by the build. Rename to auto_gather.conf to
+# change a value; without the file the defaults below apply (module ON).
+###############################################################################
+
+#
+#   AutoGather.Enable
+#       Enable the module.
+#       Default: 1
+#
+AutoGather.Enable = 1
+
+#
+#   AutoGather.Announce
+#       Tell players on login that the module is active.
+#       Default: 1
+#
+AutoGather.Announce = 1
+
+#
+#   AutoGather.LootRange
+#       Range in yards to auto-gather nodes and auto-skin corpses.
+#       Default: 10.0
+#
+AutoGather.LootRange = 10.0
+
+#
+#   AutoGather.ScanIntervalMs
+#       Milliseconds between scans (one scan covers every real player).
+#       Default: 1000
+#
+AutoGather.ScanIntervalMs = 1000
+
+#
+#   AutoGather.AllowInCombat
+#       Allow auto-gathering while in combat.
+#       Default: 0
+#
+AutoGather.AllowInCombat = 0
+
+#
+#   AutoGather.AllowWhileMounted
+#       Allow auto-gathering while mounted. The core dismounts the player when
+#       a node is used, so with 1 riding past a node knocks you off your mount.
+#       Default: 0   (the AzerothCore original defaulted to 1)
+#
+AutoGather.AllowWhileMounted = 0
+
+#
+#   AutoGather.Nodes / AutoGather.Skinning
+#       Switch the two halves separately.
+#       Default: 1 / 1
+#
+AutoGather.Nodes = 1
+AutoGather.Skinning = 1
+
+#
+#   AutoGather.IncludeBots
+#       Also run for playerbots (sessions without a client).
+#       Default: 0
+#
+AutoGather.IncludeBots = 0
