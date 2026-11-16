@@ -1,0 +1,36 @@
+[worldserver]
+
+###############################################################################
+# AutoFish module (port of AzerothCore mod-autofish)
+#
+# Copied to worldserver.conf.d/ by the build. Rename to auto_fish.conf to
+# change a value; without the file the defaults below apply (module ON).
+###############################################################################
+
+#   AutoFish.Enable          Enable the module. Default: 1
+AutoFish.Enable = 1
+
+#   AutoFish.Announce        Tell players on login that the module is active. Default: 1
+AutoFish.Announce = 1
+
+#   AutoFish.TickMs          How often (ms) the bobber is checked for a hooked fish. Default: 200
+AutoFish.TickMs = 200
+
+#   AutoFish.AutoLoot        Put the catch straight into the bags. Default: 1
+AutoFish.AutoLoot = 1
+
+#   AutoFish.AutoRecast      Cast Fishing again after each catch or escaped fish. Default: 1
+AutoFish.AutoRecast = 1
+
+#   AutoFish.RecastDelayMs   Wait (ms) before the recast. Default: 500
+AutoFish.RecastDelayMs = 500
+
+#   AutoFish.RecastTriggered 0 = normal cast (needs the fishing pole equipped), 1 = forced cast
+#                            (ignores the pole and other cast requirements). Default: 0
+AutoFish.RecastTriggered = 0
+
+#   AutoFish.RequiredItemId  Item that must be in the bags for auto fishing (0 = none). Default: 0
+AutoFish.RequiredItemId = 0
+
+#   AutoFish.RequiredEquipId Item that must be equipped for auto fishing (0 = none). Default: 0
+AutoFish.RequiredEquipId = 0

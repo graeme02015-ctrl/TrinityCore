@@ -499,6 +499,10 @@ void PlayerAchievementMgr::CompletedAchievement(AchievementEntry const* achievem
     // Classic 1.60: Legacy challenges are achievements; their Legacy Points raise the Legacy reward track renown
     if (!_owner->GetSession()->PlayerLoading())
         _owner->UpdateClassicLegacyUnlock();
+#ifdef ELUNA
+    if (Eluna* e = referencePlayer->GetEluna())
+        e->OnAchievementComplete(referencePlayer, achievement->ID);
+#endif
 
     // reward items and titles if any
     AchievementReward const* reward = sAchievementMgr->GetAchievementReward(achievement);

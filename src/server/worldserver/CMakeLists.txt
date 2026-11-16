@@ -98,4 +98,4 @@ endif()
 # Generate precompiled header
 if(USE_COREPCH)
   add_cxx_pch(worldserver PrecompiledHeaders/worldPCH.h)
-endif()
+endif()

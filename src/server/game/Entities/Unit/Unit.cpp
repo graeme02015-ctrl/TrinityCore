@@ -104,6 +104,10 @@
 #include <queue>
 #include <sstream>
 #include <cmath>
+#ifdef ELUNA
+#include "LuaEngine.h"
+#include "ElunaEventMgr.h"
+#endif
 
 // The real base speeds. baseMoveSpeed (NPCs, mobs) and playerBaseMoveSpeed (players, pets, bots) are these times
 // Rate.MoveSpeed.Creature and Rate.MoveSpeed, set again at every config load (World::LoadConfigSettings).
