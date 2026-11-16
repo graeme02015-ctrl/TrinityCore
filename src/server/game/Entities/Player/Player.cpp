@@ -3318,6 +3318,8 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
                             break;
                         case SKILL_RANGE_LEVEL:
                             new_skill_max_value = GetMaxSkillValueForLevel();
+                            if (sWorld->getBoolConfig(CONFIG_ALWAYS_MAX_SKILL_FOR_LEVEL))
+                                skill_value = new_skill_max_value; // Forever: AlwaysMaxSkillForLevel, a newly learned weapon skill starts at its cap
                             break;
                         case SKILL_RANGE_MONO:
                             new_skill_max_value = 1;
@@ -6211,6 +6213,9 @@ void Player::UpdateSkillsForLevel()
     Races race = Races(GetRace());
     uint32 maxSkill = GetMaxSkillValueForLevel();
 
+    // Forever: AlwaysMaxSkillForLevel (as in TrinityCore 3.3.5), level-capped skills are always at their cap
+    bool alwaysMaxSkill = sWorld->getBoolConfig(CONFIG_ALWAYS_MAX_SKILL_FOR_LEVEL);
+
     for (SkillStatusMap::iterator itr = mSkillStatus.begin(); itr != mSkillStatus.end(); ++itr)
     {
         if (itr->second.uState == SKILL_DELETED || !GetSkillRankByPos(itr->second.pos))
@@ -6227,7 +6232,7 @@ void Player::UpdateSkillsForLevel()
 
         if (GetSkillRangeType(rcEntry) == SKILL_RANGE_LEVEL)
         {
-            if (rcEntry->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
+            if (alwaysMaxSkill || (rcEntry->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE))
                 SetSkillRank(itr->second.pos, maxSkill);
 
             SetSkillMaxRank(itr->second.pos, maxSkill);
@@ -26611,7 +26616,7 @@ void Player::LearnDefaultSkill(SkillRaceClassInfoEntry const* rcInfo)
         {
             uint16 skillValue = 1;
             uint16 maxValue = GetMaxSkillValueForLevel();
-            if (rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
+            if ((rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE) || sWorld->getBoolConfig(CONFIG_ALWAYS_MAX_SKILL_FOR_LEVEL))
                 skillValue = maxValue;
             else if (GetClass() == CLASS_DEATH_KNIGHT)
                 skillValue = std::min(std::max<uint16>({ 1, uint16((GetLevel() - 1) * 5) }), maxValue);
@@ -33438,10 +33443,22 @@ void Player::ExecutePendingSpellCastRequest()
 
     Spell* spell = new Spell(castingUnit, spellInfo, triggerFlag);
 
-    WorldPackets::Spells::SpellPrepare spellPrepare;
-    spellPrepare.ClientCastID = _pendingSpellCastRequest->CastRequest.CastID;
-    spellPrepare.ServerCastID = spell->m_castId;
-    SendDirectMessage(spellPrepare.Write());
+    SpellInfo const* foreverButtonInfo = _pendingSpellCastRequest->ForeverButtonSpellId
+        ? sSpellMgr->GetSpellInfo(_pendingSpellCastRequest->ForeverButtonSpellId, DIFFICULTY_NONE) : nullptr;
+    if (foreverButtonInfo)
+    {
+        // Forever single button: the client believes it is casting the button spell (no cast time, no visual). Linking that cast to
+        // this one (SpellPrepare) makes the client keep its own silent cast and skip the real spell's cast animation. Instead the
+        // client's cast is closed quietly and the real spell starts like any server cast, which the client animates in full.
+        Spell::SendCastResult(this, foreverButtonInfo, {}, _pendingSpellCastRequest->CastRequest.CastID, SPELL_FAILED_DONT_REPORT);
+    }
+    else
+    {
+        WorldPackets::Spells::SpellPrepare spellPrepare;
+        spellPrepare.ClientCastID = _pendingSpellCastRequest->CastRequest.CastID;
+        spellPrepare.ServerCastID = spell->m_castId;
+        SendDirectMessage(spellPrepare.Write());
+    }
 
     spell->m_fromClient = true;
     std::ranges::copy(_pendingSpellCastRequest->CastRequest.Misc, std::ranges::begin(spell->m_misc.Raw.Data));

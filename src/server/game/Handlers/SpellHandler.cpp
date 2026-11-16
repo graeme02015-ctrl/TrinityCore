@@ -238,8 +238,12 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
     }
 
     // Forever single button: the button casts the rotation spell it stands for right now
+    uint32 foreverButtonSpellId = 0;
     if (ForeverSingleButton::IsButton(spellInfo->Id))
     {
+        if (ForeverSingleButton::ServerSideCast)
+            foreverButtonSpellId = spellInfo->Id;
+
         // A press during a channel (Volley) is dropped, the channel runs its full time
         if (ForeverSingleButton::Channeling(_player))
         {
@@ -294,7 +298,11 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
         HandleMovementOpcode(CMSG_MOVE_STOP, *castRequest.Cast.MoveUpdate);
 
     if (_player->CanRequestSpellCast(spellInfo, _player))
-        _player->RequestSpellCast(std::make_unique<SpellCastRequest>(std::move(castRequest.Cast), _player->GetGUID()));
+    {
+        std::unique_ptr<SpellCastRequest> request = std::make_unique<SpellCastRequest>(std::move(castRequest.Cast), _player->GetGUID());
+        request->ForeverButtonSpellId = foreverButtonSpellId;
+        _player->RequestSpellCast(std::move(request));
+    }
     else
         Spell::SendCastResult(_player, spellInfo, {}, castRequest.Cast.CastID, SPELL_FAILED_SPELL_IN_PROGRESS);
 }

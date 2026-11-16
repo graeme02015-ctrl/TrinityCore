@@ -38,6 +38,10 @@ struct SpellCastRequest
     WorldPackets::Spells::SpellCastRequest CastRequest;
     ObjectGuid CastingUnitGUID;
     Optional<SpellCastRequestItemData> ItemData;
+
+    // Forever single button: the button spell the client pressed when the request was swapped for a rotation spell, else 0.
+    // Such a cast is started like a server cast (see Player::ExecutePendingSpellCastRequest) so the client plays its animation.
+    uint32 ForeverButtonSpellId = 0;
 };
 
 #endif // SpellCastRequest_h__

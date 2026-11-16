@@ -1164,6 +1164,16 @@ AllFlightPaths = 0
 InstantFlightPaths = 0
 
 #
+#    AlwaysMaxSkillForLevel
+#        Description: Players will automatically gain max skill for their level (weapon skills,
+#                     defense and other level-capped skills; not professions) when logging in,
+#                     leveling up or learning the skill.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+AlwaysMaxSkillForLevel = 0
+
+#
 #    ActivateWeather
 #        Description: Activate the weather system.
 #        Default:     1 - (Enabled)

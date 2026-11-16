@@ -52,7 +52,7 @@ public:
     {
         Player* player = handler->GetPlayer();
         bool const debug = (mode && *mode == "debug") || (mode2 && *mode2 == "debug");
-        // ".sba fury" forces the Fury warrior list (a warrior who knows both warrior buttons gets the Protection list otherwise)
+        // ".sba fury" forces the Fury warrior list (plain ".sba" goes by the warrior's talents: Protection list or Fury list)
         bool const fury = (mode && *mode == "fury") || (mode2 && *mode2 == "fury");
 
         if (ForeverSingleButton::Channeling(player))
@@ -113,7 +113,9 @@ public:
 
             std::string text;
             for (uint32 button : { ForeverSingleButton::SpellId, ForeverSingleButton::WarriorSpellId, ForeverSingleButton::HunterSpellId,
-                                   ForeverSingleButton::MageSpellId, ForeverSingleButton::RogueSpellId, ForeverSingleButton::FuryWarriorSpellId })
+                                   ForeverSingleButton::MageSpellId, ForeverSingleButton::RogueSpellId, ForeverSingleButton::FuryWarriorSpellId,
+                                   ForeverSingleButton::BalanceDruidSpellId, ForeverSingleButton::CatDruidSpellId, ForeverSingleButton::BearDruidSpellId,
+                                   ForeverSingleButton::UniversalSpellId })
             {
                 if (!player->HasSpell(button))
                     continue;
