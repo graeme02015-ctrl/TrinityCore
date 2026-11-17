@@ -112,10 +112,44 @@ namespace ForeverSingleButton
     // Whether the spell is aimed at a spot on the ground. The button then casts it at the target's position, no circle to place.
     inline bool IsGroundSpell(SpellInfo const* spellInfo) { return (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION) != 0; }
 
+    // Melee lists (warrior, rogue, paladin, druid in Cat or Bear Form) start the auto attack on the target when the press is made and the
+    // caster is not already swinging at that target. Ranged casters, hunters and the Balance list never do.
+    inline void StartAutoAttack(Player* caster, Unit* target)
+    {
+        if (!target || target == caster || caster->IsMounted() || !caster->IsAlive())
+            return;
+
+        switch (caster->GetClass())
+        {
+            case CLASS_WARRIOR:
+            case CLASS_ROGUE:
+            case CLASS_PALADIN:
+                break;
+            case CLASS_DRUID:
+            {
+                uint32 const form = uint32(caster->GetShapeshiftForm());
+                if (form != 1 && form != 5 && form != 8) // Cat, Bear, Dire Bear
+                    return;
+                break;
+            }
+            default:
+                return;
+        }
+
+        if (!target->IsAlive() || !caster->IsValidAttackTarget(target))
+            return;
+        if (caster->GetVictim() == target && caster->HasUnitState(UNIT_STATE_MELEE_ATTACKING))
+            return;
+
+        caster->Attack(target, true);
+    }
+
     // Called just before the picked spell is cast: a channel (Volley) first stops Auto Shot, whose shots would cut the channel short.
     // The hunter list starts Auto Shot again on the first press after the channel.
-    inline void BeforeCast(Player* caster, SpellInfo const* spellInfo)
+    inline void BeforeCast(Player* caster, SpellInfo const* spellInfo, Unit* target = nullptr)
     {
+        StartAutoAttack(caster, target);
+
         if (spellInfo->IsChanneled() && caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
             caster->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
 
@@ -1059,7 +1093,8 @@ namespace ForeverSingleButton
     // Rogue. First ranks (given by Teddy from Forever, all five present in Forever's SpellCooldowns export).
     // Order: Blade Flurry (when its buff is not up), Slice and Dice (2 or more combo points and its buff not up), Riposte (after a parry,
     // its caster aura state, checked by Usable), Eviscerate (5 combo
-    // points, or any points with the target at 30% health or lower), Shank (energy below 60), Sinister Strike.
+    // points, or any points with the target at 30% health or lower), Shank (energy below 60), then Backstab from behind the target and
+    // Sinister Strike from any other side (0.1.37: Backstab can only be cast from behind).
     // Combo points are the caster's POWER_COMBO_POINTS, and they belong to one enemy: UnitData ClassicComboTarget
     // (Spell::EffectEnergize sets it, Player::Update clears it). Points held on another enemy count as none for this target.
     namespace Rogue
@@ -1070,6 +1105,7 @@ namespace ForeverSingleButton
         constexpr uint32 Eviscerate     = 2098;
         constexpr uint32 Shank          = 1329549;
         constexpr uint32 Backstab       = 53;
+        constexpr uint32 SinisterStrike = 1752;
     }
 
     inline uint32 PickRogue(Player* caster, Unit const* target)
@@ -1106,7 +1142,12 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Rogue::Shank))
                 return spellId;
 
-        return pick(Rogue::Backstab);
+        // Backstab only from behind the target (the same test as the cast check: the target does not have the caster in its front half)
+        if (!target->HasInArc(float(M_PI), caster))
+            if (uint32 const spellId = pick(Rogue::Backstab))
+                return spellId;
+
+        return pick(Rogue::SinisterStrike);
     }
 
     // Druid, three buttons. First ranks (given by Teddy from Forever, all checked against Forever's SpellName / SpellEffect data).
@@ -1132,7 +1173,8 @@ namespace ForeverSingleButton
     // Feral cat: Shifting Power (energy below 50); Rake on the target (refresh), then on the other enemies in melee reach, but only
     // while no combo points are held (points belong to one enemy, a Rake on another one would throw them away); Rip from 2 combo
     // points while the target is above 80% health and does not carry the caster's own; Ferocious Bite at 5 combo points, or with any
-    // points once the target is below 30% health; Shred (energy above 80).
+    // points once the target is below 30% health; above 80 energy, Shred from behind the target and Claw from any other side
+    // (0.1.37: Shred can only be cast from behind).
     namespace Cat
     {
         constexpr uint32 ShiftingPower = 1322605;
@@ -1140,6 +1182,7 @@ namespace ForeverSingleButton
         constexpr uint32 Rip           = 1079;
         constexpr uint32 FerociousBite = 1328618;
         constexpr uint32 Shred         = 5221;
+        constexpr uint32 Claw          = 1082;
         constexpr uint32 CatForm       = 768;
         constexpr float SpreadRadius   = 10.0f;
     }
@@ -1270,10 +1313,16 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Cat::FerociousBite))
                 return spellId;
 
-        // Shred: above 80 energy
+        // Above 80 energy: Shred from behind the target, Claw otherwise (and when Shred is not known yet)
         if (energy > 80)
-            if (uint32 const spellId = pick(Cat::Shred))
+        {
+            if (!target->HasInArc(float(M_PI), caster))
+                if (uint32 const spellId = pick(Cat::Shred))
+                    return spellId;
+
+            if (uint32 const spellId = pick(Cat::Claw))
                 return spellId;
+        }
 
         return 0;
     }

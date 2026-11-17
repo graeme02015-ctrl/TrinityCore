@@ -274,7 +274,7 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
         }
 
         castRequest.Cast.SpellID = int32(pickedInfo->Id);
-        ForeverSingleButton::BeforeCast(_player, pickedInfo);
+        ForeverSingleButton::BeforeCast(_player, pickedInfo, target);
 
         if (ForeverSingleButton::IsGroundSpell(pickedInfo))
         {

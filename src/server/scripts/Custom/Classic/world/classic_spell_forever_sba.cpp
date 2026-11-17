@@ -75,7 +75,7 @@ public:
             return true;
         }
 
-        ForeverSingleButton::BeforeCast(player, spellInfo);
+        ForeverSingleButton::BeforeCast(player, spellInfo, target);
         SpellCastResult const result = ForeverSingleButton::IsGroundSpell(spellInfo)
             ? player->CastSpell(target->GetPosition(), picked)
             : player->CastSpell(target, picked);
