@@ -142,6 +142,28 @@ struct GatherableNodeInRange
     bool operator()(GameObject const* go) const { return IsGatherableNode(go, player, range); }
 };
 
+// WorldSession::DoLootRelease only finishes a gameobject (despawn for respawn, or reopen a multi-open vein) when the player is
+// within the node's own interaction distance (go->IsWithinDistInMap(player), about 5 yd from the model). Auto gather reaches
+// further (AutoGather.LootRange), so from farther away the loot was taken but the node stayed GO_ACTIVATED with empty loot
+// until someone opened it by hand ("no loot", then despawn). Do the same node steps DoLootRelease does, without the range test.
+void FinishEmptiedNode(Player* player, GameObject* go)
+{
+    // DoLootRelease already did it (in range): the node is GO_JUST_DEACTIVATED, or GO_READY again for a reopened vein
+    if (go->getLootState() != GO_ACTIVATED)
+        return;
+
+    // someone else's personal loot on this node is still there: leave it, as DoLootRelease does
+    if (!go->IsFullyLooted())
+        return;
+
+    // Classic 1.60: mining veins can be looted several times before they despawn
+    if (go->TryReopenChest())
+        return;
+
+    go->SetLootState(GO_JUST_DEACTIVATED);
+    go->OnLootRelease(player);
+}
+
 bool AutoGatherNode(Player* player, GameObject* go)
 {
     if (!IsGatherableNode(go, player, cfg.LootRange) || !go->IsLootAllowedFor(player))
@@ -172,7 +194,10 @@ bool AutoGatherNode(Player* player, GameObject* go)
     // Bags instead of the loot window. If something does not fit (or there is money), the window Use() opened stays up.
     loot->AutoStore(player, NULL_BAG, NULL_SLOT);
     if (loot->isLooted())
+    {
         player->GetSession()->DoLootRelease(loot); // closes the window; despawns the node or reopens a multi-open vein. May free loot.
+        FinishEmptiedNode(player, go);
+    }
 
     return true;
 }

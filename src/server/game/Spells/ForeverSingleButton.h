@@ -18,6 +18,7 @@
 #ifndef TRINITY_FOREVER_SINGLE_BUTTON_H
 #define TRINITY_FOREVER_SINGLE_BUTTON_H
 
+#include <array>
 #include "CellImpl.h"
 #include "DB2Stores.h"
 #include "GridNotifiers.h"
@@ -50,6 +51,12 @@
 // 2026-11-16: mage lists per talent tab (Arcane, Fire, Frost) on the universal button. The Arcane Fire button keeps its own list.
 // 2026-11-16: hunter lists per talent tab (Beast Mastery, Marksmanship, Survival) on the universal button; Volley left the
 // Marksmanship list (Teddy: the channel breaks after a second whatever is done, it looks bugged on the server).
+// 2026-11-17: Volley back on the Marksmanship and Beast Mastery lists with 3 or more enemies around the target (Teddy fixes the
+// channel interrupt flags in the spell editor).
+// 2026-11-17: Volley is now a normal 1.5 s cast with a 6 s cooldown (Teddy reworked it, no channel). Survival list: Volley after
+// Explosive Trap with 3 or more enemies around the target, and the Survival list starts the melee auto attack.
+// 2026-11-18: Balance list order (Teddy): Mark of the Wild and Thorns first when missing on the player, Moonkin Form, Insect Swarm and
+// Moonfire (spread), Hurricane with 3 or more enemies (now a 2 s cast, 10 s cooldown, ground spell like Volley), then Starfire/Wrath.
 // 2026-11-16: Arms warrior list on the universal button, so the warrior has all three tabs (Arms, Fury, Protection).
 // 2026-11-16: Affliction and Demonology warlock lists on the universal button (Destruction is the list of the first button).
 namespace ForeverSingleButton
@@ -106,14 +113,17 @@ namespace ForeverSingleButton
         return best;
     }
 
-    // A press while a channel runs (Volley) does nothing, so the button never cuts the channel short.
+    // A press while a channel runs (Arcane Missiles and the like) does nothing, so the button never cuts the channel short.
+    // Volley used to be such a channel; since 2026-11-17 it is a normal cast, so this no longer touches it.
     inline bool Channeling(Player const* caster) { return caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr; }
 
     // Whether the spell is aimed at a spot on the ground. The button then casts it at the target's position, no circle to place.
     inline bool IsGroundSpell(SpellInfo const* spellInfo) { return (spellInfo->GetExplicitTargetMask() & TARGET_FLAG_DEST_LOCATION) != 0; }
 
-    // Melee lists (warrior, rogue, paladin, druid in Cat or Bear Form) start the auto attack on the target when the press is made and the
-    // caster is not already swinging at that target. Ranged casters, hunters and the Balance list never do.
+    // Melee lists (warrior, rogue, paladin, druid in Cat or Bear Form, Survival hunter) start the auto attack on the target when the
+    // press is made and the caster is not already swinging at that target. Ranged casters, Beast Mastery and Marksmanship hunters (they
+    // use Auto Shot) and the Balance list never do. The Survival hunter only starts it with the target in melee reach, so a press at
+    // range (Hunter's Mark, a trap, Volley) leaves a running Auto Shot alone.
     inline void StartAutoAttack(Player* caster, Unit* target)
     {
         if (!target || target == caster || caster->IsMounted() || !caster->IsAlive())
@@ -132,6 +142,11 @@ namespace ForeverSingleButton
                     return;
                 break;
             }
+            case CLASS_HUNTER:
+                // Survival only: the third talent tab (the same choice Pick makes, Marksmanship being the default)
+                if (DominantTalentTab(caster, 1) != 2 || !caster->IsWithinMeleeRange(target))
+                    return;
+                break;
             default:
                 return;
         }
@@ -144,8 +159,9 @@ namespace ForeverSingleButton
         caster->Attack(target, true);
     }
 
-    // Called just before the picked spell is cast: a channel (Volley) first stops Auto Shot, whose shots would cut the channel short.
-    // The hunter list starts Auto Shot again on the first press after the channel.
+    // Called just before the picked spell is cast: a channelled pick first stops Auto Shot, whose shots would cut the channel short.
+    // The hunter list starts Auto Shot again on the first press after the channel. (Written for the old channelled Volley; since
+    // 2026-11-17 Volley is a normal cast and this check does not fire for it.)
     inline void BeforeCast(Player* caster, SpellInfo const* spellInfo, Unit* target = nullptr)
     {
         StartAutoAttack(caster, target);
@@ -642,7 +658,7 @@ namespace ForeverSingleButton
     // Hunter. First ranks (given by Teddy from Forever).
     // Marksmanship order: Hunter's Mark (target lacks it), Auto Shot when it is not running, with 2 or more enemies around the target
     // Multi-Shot when ready, Serpent Sting (target lacks the caster's own), Arcane Shot, Aimed Shot, Sniper Shot.
-    // Volley was on this list until 2026-11-16 (taken off, see the top of the file); the id stays for reference.
+    // Volley (3 or more enemies around the target, after Hunter's Mark) is back on this list since 2026-11-17.
     namespace Hunter
     {
         constexpr uint32 HuntersMark  = 1130;
@@ -654,6 +670,7 @@ namespace ForeverSingleButton
         constexpr uint32 Volley       = 1510;
         constexpr uint32 AutoShot     = 75;
         constexpr float AreaRadius    = 8.0f;
+        constexpr uint32 VolleyTargets = 3;   // 3 or more enemies around the target: Volley at the target's spot
     }
 
     inline uint32 PickHunter(Player* caster, Unit const* target)
@@ -669,6 +686,11 @@ namespace ForeverSingleButton
         // Hunter's Mark: when the target carries none (anyone's, a target holds one mark)
         if (uint32 const spellId = pick(Hunter::HuntersMark))
             if (NeedsAura(caster, target, spellId, true))
+                return spellId;
+
+        // 3 or more enemies around the target: Volley, cast at the target's spot
+        if (CountEnemies(caster, target, Hunter::AreaRadius) >= Hunter::VolleyTargets)
+            if (uint32 const spellId = pick(Hunter::Volley))
                 return spellId;
 
         // Auto Shot: started when it is not running. It has no global cooldown.
@@ -698,7 +720,8 @@ namespace ForeverSingleButton
     // Beast Mastery: Hunter's Mark (target carries none, anyone's counts: one mark per target); Auto Shot when it is not running;
     // Serpent Sting (the caster's own missing, or 2 seconds or less left); Summon Hawk until 2 hawks are out; Arcane Shot; Aimed Shot.
     // Survival (melee): Hunter's Mark; Summon Hawk until 2 hawks are out; Explosive Trap with 3 or more enemies around the target,
-    // else Immolation Trap (traps drop at the caster's feet, so only with the target within 10 yards); Strider Kick; Raptor Strike
+    // else Immolation Trap (traps drop at the caster's feet, so only with the target within 10 yards); Volley at the target's spot
+    // with 3 or more enemies around it; Strider Kick; Raptor Strike
     // (none queued for the next swing already); Mongoose Bite. The melee spells wait for the target in melee reach.
     //
     // Hawks give no buff. Summon Hawk (any rank) shoots a missile, and the summon behind it (1312637 / 1293248, effect SUMMON) makes
@@ -761,6 +784,11 @@ namespace ForeverSingleButton
             if (NeedsAura(caster, target, spellId, true))
                 return spellId;
 
+        // 3 or more enemies around the target: Volley, cast at the target's spot
+        if (CountEnemies(caster, target, Hunter::AreaRadius) >= Hunter::VolleyTargets)
+            if (uint32 const spellId = pick(Hunter::Volley))
+                return spellId;
+
         // Auto Shot: started when it is not running. It has no global cooldown.
         if (!caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && caster->HasActiveSpell(Hunter::AutoShot))
             return Hunter::AutoShot;
@@ -804,6 +832,12 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(area ? HunterSpec::ExplosiveTrap : HunterSpec::ImmolationTrap))
                 return spellId;
         }
+
+        // 3 or more enemies around the target: Volley (1.5 s cast, 6 s cooldown since 2026-11-17), cast at the target's spot. Same
+        // rule as the Marksmanship and Beast Mastery lists. Not bound to melee or trap reach.
+        if (CountEnemies(caster, target, Hunter::AreaRadius) >= Hunter::VolleyTargets)
+            if (uint32 const spellId = pick(Hunter::Volley))
+                return spellId;
 
         if (!caster->IsWithinMeleeRange(target))
             return 0;
@@ -1167,7 +1201,18 @@ namespace ForeverSingleButton
         constexpr uint32 Moonfire       = 8921;
         constexpr uint32 Wrath          = 5176;
         constexpr uint32 MoonkinForm    = 24858;
+        constexpr uint32 Hurricane      = 16914;
+        constexpr uint32 HurricaneTargets = 3;   // 3 or more enemies around the target: Hurricane at the target's spot
+        constexpr float HurricaneRadius = 8.0f;
         constexpr float SpreadRadius    = 30.0f;
+
+        // Player buffs, put on the druid first whenever missing. All ranks of each family (the aura id is the rank's own spell id;
+        // Gift of the Wild applies the Mark of the Wild rank, its own ids are listed too). Any caster's buff counts as present.
+        constexpr uint32 MarkOfTheWild  = 1126;
+        constexpr uint32 Thorns         = 467;
+        constexpr std::array<uint32, 13> MarkOfTheWildAuras =
+            { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 26990, 48469, 21849, 21850, 26991, 48470 };
+        constexpr std::array<uint32, 8> ThornsAuras = { 467, 782, 1075, 8914, 9756, 9910, 26992, 53307 };
     }
 
     // Feral cat: Shifting Power (energy below 50); Rake on the target (refresh), then on the other enemies in melee reach, but only
@@ -1221,8 +1266,36 @@ namespace ForeverSingleButton
         return caster->HasActiveSpell(spellId) && Usable(caster, spellId, true) ? spellId : 0;
     }
 
+    // Whether the unit carries a real (not passive) aura with any of the ids.
+    template <size_t N>
+    inline bool HasAnyAura(Unit const* unit, std::array<uint32, N> const& ids)
+    {
+        for (uint32 const id : ids)
+            if (Aura const* aura = unit->GetAura(id))
+                if (!aura->IsPassive())
+                    return true;
+        return false;
+    }
+
     inline uint32 PickBalanceDruid(Player* caster, Unit*& target)
     {
+        // Player buffs first, whenever missing: Mark of the Wild, then Thorns. The cast goes to the druid (the selection is kept by the
+        // client). A form that refuses the buff is dropped in BeforeCast, the next press shifts back into Moonkin Form.
+        auto missingBuff = [caster, &target](uint32 firstRank, bool present) -> uint32
+        {
+            if (present)
+                return 0;
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            if (!caster->HasActiveSpell(spellId) || !Usable(caster, spellId, true))
+                return 0;
+            target = caster;
+            return spellId;
+        };
+        if (uint32 const spellId = missingBuff(Balance::MarkOfTheWild, HasAnyAura(caster, Balance::MarkOfTheWildAuras)))
+            return spellId;
+        if (uint32 const spellId = missingBuff(Balance::Thorns, HasAnyAura(caster, Balance::ThornsAuras)))
+            return spellId;
+
         // Moonkin Form: when known and not in it. Not known: the list is picked as if in caster form, the cast drops any other form.
         uint32 const form = uint32(caster->GetShapeshiftForm());
         bool const knowsMoonkin = caster->HasActiveSpell(Balance::MoonkinForm);
@@ -1242,11 +1315,6 @@ namespace ForeverSingleButton
             return aura && !aura->IsPassive();
         };
 
-        // Starfire: while Eclipse is up
-        if (buffed(Balance::EclipseBuff) || buffed(Balance::EclipsePassive))
-            if (uint32 const spellId = pick(Balance::Starfire))
-                return spellId;
-
         // Insect Swarm, Moonfire: when the target does not carry the caster's own, or it is about to drop
         for (uint32 firstRank : { Balance::InsectSwarm, Balance::Moonfire })
             if (uint32 const spellId = pick(firstRank))
@@ -1262,6 +1330,16 @@ namespace ForeverSingleButton
                     target = enemy;
                     return spellId;
                 }
+
+        // 3 or more enemies around the target: Hurricane, cast at the target's spot (2 s cast, 10 s cooldown)
+        if (CountEnemies(caster, target, Balance::HurricaneRadius) >= Balance::HurricaneTargets)
+            if (uint32 const spellId = pick(Balance::Hurricane))
+                return spellId;
+
+        // Starfire: while Eclipse is up
+        if (buffed(Balance::EclipseBuff) || buffed(Balance::EclipsePassive))
+            if (uint32 const spellId = pick(Balance::Starfire))
+                return spellId;
 
         return pick(Balance::Wrath);
     }

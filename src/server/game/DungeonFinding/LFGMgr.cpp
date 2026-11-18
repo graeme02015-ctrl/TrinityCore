@@ -1993,6 +1993,13 @@ uint8 LFGMgr::GetTeam(ObjectGuid guid)
 uint8 LFGMgr::FilterClassRoles(Player* player, uint8 roles)
 {
     uint8 allowedRoles = PLAYER_ROLE_LEADER;
+
+    // Forever (2026-11-17): Classic data keeps one placeholder spec per class (Role 2, damage), so the roles come from
+    // ChrClasses.RolesMask instead (same bits as PLAYER_ROLE_*: 2 tank, 4 healer, 8 damage). Hunters are hotfixed to 10 (tank +
+    // damage) for the Survival tank, see ALL_CHANGES.sql.
+    if (ChrClassesEntry const* classEntry = sChrClassesStore.LookupEntry(player->GetClass()))
+        allowedRoles |= classEntry->RolesMask & (PLAYER_ROLE_TANK | PLAYER_ROLE_HEALER | PLAYER_ROLE_DAMAGE);
+
     for (uint32 i = 0; i < MAX_SPECIALIZATIONS; ++i)
         if (ChrSpecializationEntry const* specialization = sDB2Manager.GetChrSpecializationByIndex(player->GetClass(), i))
             allowedRoles |= 1 << (specialization->Role + 1);
