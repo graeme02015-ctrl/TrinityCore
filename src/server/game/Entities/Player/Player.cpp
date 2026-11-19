@@ -499,7 +499,7 @@ bool Player::Create(ObjectGuid::LowType guidlow, WorldPackets::Character::Charac
     SetRestState(REST_TYPE_XP, (GetSession()->IsARecruiter() || GetSession()->GetRecruiterId() != 0) ? REST_STATE_RAF_LINKED : REST_STATE_NORMAL);
     SetRestState(REST_TYPE_HONOR, REST_STATE_NORMAL);
     SetNativeGender(Gender(createInfo->Sex));
-    SetInventorySlotCount(INVENTORY_DEFAULT_SIZE);
+    SetInventorySlotCount(INVENTORY_FOREVER_SIZE);
 
     // set starting level
     SetLevel(GetStartLevel(createInfo->Race, createInfo->Class, createInfo->TemplateSet), false);
@@ -10849,7 +10849,8 @@ bool Player::IsValidPos(uint8 bag, uint8 slot, bool explicit_pos) const
 
 void Player::SetInventorySlotCount(uint8 slots)
 {
-    ASSERT(slots <= (INVENTORY_SLOT_ITEM_END - INVENTORY_SLOT_ITEM_START));
+    // Forever: clamp instead of asserting, so a too-large value (e.g. inventorySlots = 36 in the DB) cannot crash the server
+    slots = std::min<uint8>(slots, INVENTORY_SLOT_ITEM_END - INVENTORY_SLOT_ITEM_START);
 
     if (slots < GetInventorySlotCount())
     {
@@ -10891,7 +10892,7 @@ void Player::SetInventorySlotCount(uint8 slots)
 
 void Player::UpdateInventorySlotCount()
 {
-    uint8 slotCount = INVENTORY_DEFAULT_SIZE;
+    uint8 slotCount = INVENTORY_FOREVER_SIZE;
     if (HasPlayerLocalFlag(PLAYER_LOCAL_FLAG_ACCOUNT_SECURED))
         slotCount += INVENTORY_ACCOUNT_SECURED_BONUS_SIZE;
 
