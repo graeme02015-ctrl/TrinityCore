@@ -2,7 +2,7 @@
  * AutoGather - port of AzerothCore's mod-auto-gather to the Forever module framework.
  *
  * Players with a gathering profession automatically gather herb/ore nodes and skin corpses within range; the items go
- * straight to the bags, with the normal skill gain.
+ * straight to the bags, with the normal skill gain. Herbs, ore and corpses each have their own range setting.
  *
  * Differences from the AzerothCore original:
  *  - no PlayerScript::OnUpdate hook here: one WorldScript timer scans every player before the maps update;
@@ -39,7 +39,10 @@ struct AutoGatherConfig
 {
     bool   Enable            = true;
     bool   Announce          = true;
-    float  LootRange         = 10.0f;
+    float  LootRange         = 10.0f;   // fallback for the three below when they are not set
+    float  HerbRange         = 10.0f;   // herb nodes
+    float  MiningRange       = 10.0f;   // ore veins
+    float  SkinningRange     = 10.0f;   // corpses (skinning, and corpses gathered with herbalism/mining)
     uint32 ScanIntervalMs    = 1000;
     bool   AllowInCombat     = false;
     bool   AllowWhileMounted = false;
@@ -52,6 +55,9 @@ struct AutoGatherConfig
         Enable            = sConfigMgr->GetBoolDefault("AutoGather.Enable", true, true);
         Announce          = sConfigMgr->GetBoolDefault("AutoGather.Announce", true, true);
         LootRange         = sConfigMgr->GetFloatDefault("AutoGather.LootRange", 10.0f, true);
+        HerbRange         = sConfigMgr->GetFloatDefault("AutoGather.HerbRange", LootRange, true);
+        MiningRange       = sConfigMgr->GetFloatDefault("AutoGather.MiningRange", LootRange, true);
+        SkinningRange     = sConfigMgr->GetFloatDefault("AutoGather.SkinningRange", LootRange, true);
         ScanIntervalMs    = uint32(std::max(sConfigMgr->GetIntDefault("AutoGather.ScanIntervalMs", 1000, true), 100));
         AllowInCombat     = sConfigMgr->GetBoolDefault("AutoGather.AllowInCombat", false, true);
         AllowWhileMounted = sConfigMgr->GetBoolDefault("AutoGather.AllowWhileMounted", false, true);
@@ -59,9 +65,18 @@ struct AutoGatherConfig
         Skinning          = sConfigMgr->GetBoolDefault("AutoGather.Skinning", true, true);
         IncludeBots       = sConfigMgr->GetBoolDefault("AutoGather.IncludeBots", false, true);
     }
+
+    // search radius for nodes: the larger of the two node ranges (each node is then checked against its own range)
+    float NodeSearchRange() const { return std::max(HerbRange, MiningRange); }
 };
 
 AutoGatherConfig cfg;
+
+// range for a node gathered with this skill; 0 or less switches that type off
+float NodeRangeForSkill(SkillType skill)
+{
+    return skill == SKILL_HERBALISM ? cfg.HerbRange : cfg.MiningRange;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Nodes (herbs, ore veins)
@@ -115,7 +130,7 @@ bool GetGatherInfo(GameObject const* go, Player const* player, SkillType& skillI
     return false;
 }
 
-bool IsGatherableNode(GameObject const* go, Player const* player, float range)
+bool IsGatherableNode(GameObject const* go, Player const* player)
 {
     if (go->GetGoType() != GAMEOBJECT_TYPE_CHEST)
         return false;
@@ -126,20 +141,21 @@ bool IsGatherableNode(GameObject const* go, Player const* player, float range)
     if (go->HasFlag(GameObjectFlags(GO_FLAG_IN_USE | GO_FLAG_NOT_SELECTABLE | GO_FLAG_INTERACT_COND)))
         return false;
 
-    if (!player->IsWithinDist(go, range, false))
-        return false;
-
     SkillType skillId = SKILL_NONE;
     uint32 reqSkill = 0;
-    return GetGatherInfo(go, player, skillId, reqSkill);
+    if (!GetGatherInfo(go, player, skillId, reqSkill))
+        return false;
+
+    // herbs and ore have their own range (AutoGather.HerbRange / AutoGather.MiningRange)
+    float range = NodeRangeForSkill(skillId);
+    return range > 0.0f && player->IsWithinDist(go, range, false);
 }
 
 struct GatherableNodeInRange
 {
     Player const* player;
-    float range;
 
-    bool operator()(GameObject const* go) const { return IsGatherableNode(go, player, range); }
+    bool operator()(GameObject const* go) const { return IsGatherableNode(go, player); }
 };
 
 // WorldSession::DoLootRelease only finishes a gameobject (despawn for respawn, or reopen a multi-open vein) when the player is
@@ -166,7 +182,7 @@ void FinishEmptiedNode(Player* player, GameObject* go)
 
 bool AutoGatherNode(Player* player, GameObject* go)
 {
-    if (!IsGatherableNode(go, player, cfg.LootRange) || !go->IsLootAllowedFor(player))
+    if (!IsGatherableNode(go, player) || !go->IsLootAllowedFor(player))
         return false;
 
     SkillType skillId = SKILL_NONE;
@@ -268,7 +284,7 @@ int32 SkinningReqValue(int32 targetLevel)
 
 bool AutoSkinCreature(Player* player, Creature* creature)
 {
-    if (!IsSkinnableCorpse(creature, player, cfg.LootRange))
+    if (!IsSkinnableCorpse(creature, player, cfg.SkinningRange))
         return false;
 
     CreatureDifficulty const* difficulty = creature->GetCreatureDifficulty();
@@ -336,12 +352,12 @@ void ScanPlayer(Player* player)
     if (!hasHerbalism && !hasMining && !hasSkinning)
         return;
 
-    if (cfg.Nodes && (hasHerbalism || hasMining))
+    if (cfg.Nodes && (hasHerbalism || hasMining) && cfg.NodeSearchRange() > 0.0f)
     {
         std::vector<GameObject*> nodes;
-        GatherableNodeInRange check{ player, cfg.LootRange };
+        GatherableNodeInRange check{ player };
         Trinity::GameObjectListSearcher searcher(player, nodes, check);
-        Cell::VisitAllObjects(player, searcher, cfg.LootRange);
+        Cell::VisitAllObjects(player, searcher, cfg.NodeSearchRange());
 
         for (GameObject* go : nodes)
             if (AutoGatherNode(player, go))
@@ -349,12 +365,12 @@ void ScanPlayer(Player* player)
     }
 
     // some corpses are "skinned" with herbalism or mining, so any gathering skill gets here
-    if (cfg.Skinning)
+    if (cfg.Skinning && cfg.SkinningRange > 0.0f)
     {
         std::vector<Creature*> corpses;
-        SkinnableCorpseInRange check{ player, cfg.LootRange };
+        SkinnableCorpseInRange check{ player, cfg.SkinningRange };
         Trinity::CreatureListSearcher searcher(player, corpses, check);
-        Cell::VisitAllObjects(player, searcher, cfg.LootRange);
+        Cell::VisitAllObjects(player, searcher, cfg.SkinningRange);
 
         for (Creature* creature : corpses)
             if (AutoSkinCreature(player, creature))
@@ -372,8 +388,8 @@ public:
     void OnWorldInitialized() override
     {
         cfg.Load();
-        TC_LOG_INFO("server.loading", "[startup] AutoGather module: {} (range {}, every {} ms)",
-            cfg.Enable ? "on" : "off", cfg.LootRange, cfg.ScanIntervalMs);
+        TC_LOG_INFO("server.loading", "[startup] AutoGather module: {} (herbs {} yd, mining {} yd, skinning {} yd, every {} ms)",
+            cfg.Enable ? "on" : "off", cfg.HerbRange, cfg.MiningRange, cfg.SkinningRange, cfg.ScanIntervalMs);
     }
 
     // World thread, before the maps update: nothing else is touching map objects now
