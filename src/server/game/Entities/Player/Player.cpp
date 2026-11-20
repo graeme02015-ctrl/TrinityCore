@@ -33874,7 +33874,22 @@ void Player::ExecutePendingSpellCastRequest()
 
     spell->m_fromClient = true;
     std::ranges::copy(_pendingSpellCastRequest->CastRequest.Misc, std::ranges::begin(spell->m_misc.Raw.Data));
+
+    // Forever single button: the client's own (button) cast was closed above, which also clears the global cooldown the client
+    // started for it, and a server-started cast does not start one on the client. So when the real spell starts the global
+    // cooldown here, tell the client, or the action buttons show no global cooldown sweep.
+    SpellHistory::Duration foreverGcdBefore = foreverButtonInfo ? GetSpellHistory()->GetRemainingGlobalCooldown(spellInfo) : SpellHistory::Duration::zero();
+
     spell->prepare(targets);
+
+    if (foreverButtonInfo && castingUnit == this && GetSpellHistory()->GetRemainingGlobalCooldown(spellInfo) > foreverGcdBefore)
+    {
+        WorldPackets::Spells::SpellCooldown spellCooldown;
+        spellCooldown.Caster = GetGUID();
+        spellCooldown.Flags = SPELL_COOLDOWN_FLAG_INCLUDE_GCD;
+        spellCooldown.SpellCooldowns.emplace_back(spellInfo->Id, 0);
+        SendDirectMessage(spellCooldown.Write());
+    }
 
     _pendingSpellCastRequest = nullptr;
 }

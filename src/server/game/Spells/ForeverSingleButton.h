@@ -736,6 +736,11 @@ namespace ForeverSingleButton
         constexpr uint32 ExplosiveTrap  = 13813;
         constexpr uint32 ImmolationTrap = 13795;
         constexpr uint32 StriderKick    = 1317257;
+        constexpr uint32 SerpentSlash   = 1500020;
+		constexpr uint32 Exhileration       = 1500021;  // custom heal (clone of 331), self only
+        constexpr float ExhilerationHealthPct = 25.0f;  // used when the hunter is below this % of max health
+        constexpr uint32 RapidFire      = 3045;
+        constexpr uint32 BestialWrath   = 19574;
         constexpr uint32 RaptorStrike   = 2973;
         constexpr uint32 MongooseBite   = 1495;
         constexpr uint32 TrapTargets    = 3;
@@ -793,19 +798,39 @@ namespace ForeverSingleButton
         if (!caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && caster->HasActiveSpell(Hunter::AutoShot))
             return Hunter::AutoShot;
 
-        // Serpent Sting: when the target does not carry the caster's own, or it is about to drop
-        if (uint32 const spellId = pick(Hunter::SerpentSting))
-            if (NeedsAuraOrRefresh(caster, target, spellId, HunterSpec::StingRefreshMs))
+        // Exhileration: the hunter's own health below 25% of max -> heal first (self cast, ignores the enemy target).
+        // pick() already checks known + cooldown + mana, so on cooldown the list just runs on.
+        if (caster->GetHealthPct() < HunterSpec::ExhilerationHealthPct)
+            if (uint32 const spellId = pick(HunterSpec::Exhileration))
                 return spellId;
 
-        if (uint32 const spellId = HunterSummonHawk(caster))
+        // Cooldowns: Rapid Fire and Bestial Wrath whenever ready (pick() checks known + cooldown + mana)
+        if (uint32 const spellId = pick(HunterSpec::RapidFire))
+            return spellId;
+        if (uint32 const spellId = pick(HunterSpec::BestialWrath))
             return spellId;
 
-        for (uint32 firstRank : { Hunter::ArcaneShot, Hunter::AimedShot })
-            if (uint32 const spellId = pick(firstRank))
+        // Out of melee reach: ranged shots instead of nothing
+        if (!caster->IsWithinMeleeRange(target))
+        {
+            for (uint32 firstRank : { Hunter::ArcaneShot, Hunter::AimedShot, Hunter::SniperShot })
+                if (uint32 const spellId = pick(firstRank))
+                    return spellId;
+
+            return 0;
+        }
+
+        // Serpent Slash (1500020): hits around the hunter, so only in melee reach
+        if (uint32 const spellId = pick(HunterSpec::SerpentSlash))
+            return spellId;
+
+        // Raptor Strike: it rides the next swing, so only when none is queued already
+        if (!caster->GetCurrentSpell(CURRENT_MELEE_SPELL))
+            if (uint32 const spellId = pick(HunterSpec::RaptorStrike))
                 return spellId;
 
-        return 0;
+        // Mongoose Bite
+        return pick(HunterSpec::MongooseBite);
     }
 
     inline uint32 PickSurvivalHunter(Player* caster, Unit const* target)
@@ -815,12 +840,20 @@ namespace ForeverSingleButton
             uint32 const spellId = caster->ResolveSupersededRank(firstRank);
             return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
         };
-
+        
+        // Exhileration: the hunter's own health below 25% of max -> heal first (self cast, ignores the enemy target).
+        // pick() already checks known + cooldown + mana, so on cooldown the list just runs on.
+        if (caster->GetHealthPct() < HunterSpec::ExhilerationHealthPct)
+            
+        if (uint32 const spellId = pick(HunterSpec::Exhileration))
+                
+        return spellId;
+		
         // Hunter's Mark: when the target carries none (anyone's, a target holds one mark)
         if (uint32 const spellId = pick(Hunter::HuntersMark))
             if (NeedsAura(caster, target, spellId, true))
                 return spellId;
-
+			
         if (uint32 const spellId = HunterSummonHawk(caster))
             return spellId;
 
@@ -841,6 +874,10 @@ namespace ForeverSingleButton
 
         if (!caster->IsWithinMeleeRange(target))
             return 0;
+		
+        // Serpent Slash (1500020): hits around the hunter, so only in melee reach
+        if (uint32 const spellId = pick(HunterSpec::SerpentSlash))
+            return spellId;
 
         // Strider Kick
         if (uint32 const spellId = pick(HunterSpec::StriderKick))
