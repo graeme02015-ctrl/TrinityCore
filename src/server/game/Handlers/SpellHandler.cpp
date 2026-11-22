@@ -277,7 +277,20 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spells::CastSpell& castRe
         castRequest.Cast.SpellID = int32(pickedInfo->Id);
         ForeverSingleButton::BeforeCast(_player, pickedInfo, target);
 
-        if (ForeverSingleButton::IsGroundSpell(pickedInfo))
+        if (ForeverSingleButton::IsWeaponImbue(pickedInfo))
+        {
+            // Weapon imbue (Enhancement shaman): the cast goes to the weapon that has no temporary enchant yet
+            Item* imbueItem = ForeverSingleButton::ImbueWeapon(_player);
+            if (!imbueItem)
+            {
+                Spell::SendCastResult(_player, spellInfo, {}, castRequest.Cast.CastID, SPELL_FAILED_BAD_TARGETS);
+                return;
+            }
+            castRequest.Cast.Target.Unit.Clear();
+            castRequest.Cast.Target.Item = imbueItem->GetGUID();
+            castRequest.Cast.Target.Flags = TARGET_FLAG_ITEM;
+        }
+        else if (ForeverSingleButton::IsGroundSpell(pickedInfo))
         {
             // Ground spell (Volley): aimed at the spot the target stands on
             castRequest.Cast.Target.Unit.Clear();

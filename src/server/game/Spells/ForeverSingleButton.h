@@ -23,6 +23,7 @@
 #include "DB2Stores.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
+#include "ObjectAccessor.h"
 #include "Pet.h"
 #include "Player.h"
 #include "SharedDefines.h"
@@ -134,6 +135,11 @@ namespace ForeverSingleButton
             case CLASS_WARRIOR:
             case CLASS_ROGUE:
             case CLASS_PALADIN:
+                break;
+            case CLASS_SHAMAN:
+                // Enhancement only (second tab), with the target in melee reach
+                if (DominantTalentTab(caster, 1) != 1 || !caster->IsWithinMeleeRange(target))
+                    return;
                 break;
             case CLASS_DRUID:
             {
@@ -1666,6 +1672,188 @@ namespace ForeverSingleButton
         return 0;
     }
 
+
+    // Enhancement shaman (2026-11-22, Teddy's list; spell ids from Teddy, checked against Forever's SpellName data). One list for single target
+    // and area: with 2 or more enemies around the target Fire Nova moves up and Flame Shock is spread. In order:
+    //  1. Weapon imbue on each wielded weapon that has no temporary enchant: Windfury Weapon when known, else Flametongue Weapon, else
+    //     Rockbiter Weapon (the cast goes to the weapon, see ImbueWeapon and HandleCastSpellOpcode).
+    //  2. Totems. All four slots empty and Call of the Elements known: Call of the Elements. Otherwise each empty slot gets its totem:
+    //     Strength of Earth (earth), Mana Spring (water), Windfury Totem (air), fire: Magma Totem when known, else Searing Totem.
+    //  3. Rage of the Farseer (major cooldown).
+    //  4. Magma Totem when it is known and the fire slot holds another totem (maintained, with an enemy within 8 yards).
+    //  5. AoE only: Fire Nova, then Flame Shock on every enemy near the target that lacks it.
+    //  6. Flame Shock on the target (refresh), Stormstrike (melee reach), Lightning Bolt at 5 stacks of Maelstrom Weapon, Earth Shock,
+    //     Fire Nova as the filler (needs a fire totem up).
+    namespace Shaman
+    {
+        constexpr uint32 WindfuryWeapon     = 8232;
+        constexpr uint32 FlametongueWeapon  = 8024;
+        constexpr uint32 RockbiterWeapon    = 8017;
+        constexpr uint32 CallOfTheElements  = 66842;
+        constexpr uint32 StrengthOfEarth    = 8075;
+        constexpr uint32 SearingTotem       = 2075;
+        constexpr uint32 ManaSpring         = 5675;
+        constexpr uint32 WindfuryTotem      = 8512;
+        constexpr uint32 MagmaTotem         = 8187;
+        constexpr uint32 RageOfTheFarseer   = 425336;
+        constexpr uint32 FireNova           = 408341;   // NOT confirmed by Teddy yet (first castable Fire Nova row in the shaman spellbook)
+        constexpr uint32 FlameShock         = 8050;
+        constexpr uint32 Stormstrike        = 17364;
+        constexpr uint32 LightningBolt      = 403;
+        constexpr uint32 EarthShock         = 8042;
+        constexpr uint32 MaelstromWeapon    = 408505;   // the stacking buff (408498 is the passive); NOT confirmed by Teddy yet
+        constexpr uint32 MaelstromStacks    = 5;
+        constexpr uint32 AoeTargets         = 2;
+        constexpr float AoeRadius           = 10.0f;
+        constexpr float SpreadRadius        = 30.0f;
+        constexpr int32 RefreshMs           = 2000;
+        // Totem slots (index in m_SummonSlot after SUMMON_SLOT_TOTEM)
+        constexpr uint32 FireSlot = 0, EarthSlot = 1, WaterSlot = 2, AirSlot = 3;
+        // Every rank of Magma Totem, to recognise the totem standing in the fire slot
+        constexpr std::array<uint32, 5> MagmaRanks = { 8187, 8190, 10585, 10586, 10587 };
+    }
+
+    inline Creature* TotemInSlot(Player const* caster, uint32 slot)
+    {
+        ObjectGuid const guid = caster->m_SummonSlot[SUMMON_SLOT_TOTEM + slot];
+        if (guid.IsEmpty())
+            return nullptr;
+        Creature* totem = ObjectAccessor::GetCreature(*caster, guid);
+        return totem && totem->IsAlive() ? totem : nullptr;
+    }
+
+    inline bool MagmaTotemUp(Player const* caster)
+    {
+        Creature const* totem = TotemInSlot(caster, Shaman::FireSlot);
+        if (!totem)
+            return false;
+        uint32 const created = totem->m_unitData->CreatedBySpell;
+        return std::find(Shaman::MagmaRanks.begin(), Shaman::MagmaRanks.end(), created) != Shaman::MagmaRanks.end();
+    }
+
+    // The wielded weapon (main hand first) that has no temporary enchant, nullptr when every weapon already has one.
+    inline Item* ImbueWeapon(Player const* caster)
+    {
+        for (uint8 slot : { EQUIPMENT_SLOT_MAINHAND, EQUIPMENT_SLOT_OFFHAND })
+        {
+            Item* item = caster->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            if (!item || item->GetTemplate()->GetClass() != ITEM_CLASS_WEAPON)
+                continue;
+            if (item->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT))
+                continue;
+            return item;
+        }
+        return nullptr;
+    }
+
+    // Whether the spell enchants a weapon (the cast then needs the item as its target).
+    inline bool IsWeaponImbue(SpellInfo const* spellInfo)
+    {
+        return spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY);
+    }
+
+    inline uint32 PickEnhancementShaman(Player* caster, Unit*& target)
+    {
+        auto active = [caster](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) ? spellId : 0;
+        };
+        auto pick = [&](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = active(firstRank);
+            return spellId && Usable(caster, spellId) ? spellId : 0;
+        };
+
+        // 1. Weapon imbue: the best known one, on a weapon without a temporary enchant
+        if (ImbueWeapon(caster))
+            for (uint32 firstRank : { Shaman::WindfuryWeapon, Shaman::FlametongueWeapon, Shaman::RockbiterWeapon })
+                if (active(firstRank))
+                {
+                    if (uint32 const spellId = pick(firstRank))
+                    {
+                        target = caster;
+                        return spellId;
+                    }
+                    break; // known but not usable now: do not fall back to a weaker imbue
+                }
+
+        // 2. Totems
+        bool const fireUp = TotemInSlot(caster, Shaman::FireSlot) != nullptr;
+        bool const earthUp = TotemInSlot(caster, Shaman::EarthSlot) != nullptr;
+        bool const waterUp = TotemInSlot(caster, Shaman::WaterSlot) != nullptr;
+        bool const airUp = TotemInSlot(caster, Shaman::AirSlot) != nullptr;
+        if (!fireUp && !earthUp && !waterUp && !airUp)
+            if (uint32 const spellId = pick(Shaman::CallOfTheElements))
+            {
+                target = caster;
+                return spellId;
+            }
+        struct TotemStep { bool up; uint32 firstRank; };
+        uint32 const fireTotem = active(Shaman::MagmaTotem) ? Shaman::MagmaTotem : Shaman::SearingTotem;
+        for (TotemStep const& step : { TotemStep{ earthUp, Shaman::StrengthOfEarth }, TotemStep{ fireUp, fireTotem },
+            TotemStep{ waterUp, Shaman::ManaSpring }, TotemStep{ airUp, Shaman::WindfuryTotem } })
+            if (!step.up)
+                if (uint32 const spellId = pick(step.firstRank))
+                {
+                    target = caster;
+                    return spellId;
+                }
+
+        // 3. Major cooldown
+        if (uint32 const spellId = pick(Shaman::RageOfTheFarseer))
+        {
+            target = caster;
+            return spellId;
+        }
+
+        // 4. Magma Totem: kept up (another fire totem, such as Searing Totem, is replaced), with an enemy close
+        if (fireUp && !MagmaTotemUp(caster) && caster->GetDistance(target) <= Shaman::AoeRadius)
+            if (uint32 const spellId = pick(Shaman::MagmaTotem))
+            {
+                target = caster;
+                return spellId;
+            }
+
+        bool const aoe = CountEnemies(caster, target, Shaman::AoeRadius) >= Shaman::AoeTargets;
+
+        // 5. Area: Fire Nova first, Flame Shock on the other enemies
+        if (aoe && fireUp)
+            if (uint32 const spellId = pick(Shaman::FireNova))
+                return spellId;
+        if (aoe)
+            if (uint32 const spellId = active(Shaman::FlameShock))
+                if (Usable(caster, spellId) && !NeedsAuraOrRefresh(caster, target, spellId, Shaman::RefreshMs))
+                    if (Unit* enemy = SpreadTarget(caster, target, spellId, Shaman::SpreadRadius, false,
+                        [&](Unit const* unit) { return NeedsAuraOrRefresh(caster, unit, spellId, Shaman::RefreshMs); }))
+                    {
+                        target = enemy;
+                        return spellId;
+                    }
+
+        // 6. Single target
+        if (uint32 const spellId = pick(Shaman::FlameShock))
+            if (NeedsAuraOrRefresh(caster, target, spellId, Shaman::RefreshMs))
+                return spellId;
+
+        if (caster->IsWithinMeleeRange(target))
+            if (uint32 const spellId = pick(Shaman::Stormstrike))
+                return spellId;
+
+        if (caster->GetAuraCount(Shaman::MaelstromWeapon) >= Shaman::MaelstromStacks)
+            if (uint32 const spellId = pick(Shaman::LightningBolt))
+                return spellId;
+
+        if (uint32 const spellId = pick(Shaman::EarthShock))
+            return spellId;
+
+        if (fireUp)
+            if (uint32 const spellId = pick(Shaman::FireNova))
+                return spellId;
+
+        return 0;
+    }
+
     // The spell to cast at target now, 0 when the character has none. Spell ids are the first ranks, the active rank is cast.
     // target may be changed to another enemy the spell should go to (warlock and druid DoT spreading).
     inline uint32 Pick(Player* caster, Unit*& target, uint32 buttonId = 0)
@@ -1748,6 +1936,9 @@ namespace ForeverSingleButton
                     return PickCatDruid(caster, target);
                 return PickBalanceDruid(caster, target);
             }
+            case CLASS_SHAMAN:
+                // Enhancement list (second tab, also the default with no points spent). Elemental and Restoration have no list.
+                return DominantTalentTab(caster, 1) == 1 ? PickEnhancementShaman(caster, target) : 0;
             default: return 0;
         }
     }
