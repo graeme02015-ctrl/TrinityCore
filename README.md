@@ -1,3 +1,7 @@
+# ForeverCore with Eluna Lua engine and Player Bots
+
+My custom ForeverCore-Bots server with Integrated Eluna Lua engine.
+
 # ForeverCore
 
 Built on [TrinityCore](https://github.com/TrinityCore/TrinityCore). ForeverCore is our own core now, made for the WoW Forever client, the same way other cores use TrinityCore as their base.
