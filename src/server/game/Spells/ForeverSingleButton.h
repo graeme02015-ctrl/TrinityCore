@@ -1674,16 +1674,17 @@ namespace ForeverSingleButton
 
 
     // Enhancement shaman (2026-11-22, Teddy's list; spell ids from Teddy, checked against Forever's SpellName data). One list for single target
-    // and area: with 2 or more enemies around the target Fire Nova moves up and Flame Shock is spread. In order:
+    // and area: with 2 or more enemies around the target Fire Nova moves up. In order:
     //  1. Weapon imbue on each wielded weapon that has no temporary enchant: Windfury Weapon when known, else Flametongue Weapon, else
     //     Rockbiter Weapon (the cast goes to the weapon, see ImbueWeapon and HandleCastSpellOpcode).
     //  2. Totems. All four slots empty and Call of the Elements known: Call of the Elements. Otherwise each empty slot gets its totem:
     //     Strength of Earth (earth), Mana Spring (water), Windfury Totem (air), fire: Magma Totem when known, else Searing Totem.
     //  3. Rage of the Farseer (major cooldown).
     //  4. Magma Totem when it is known and the fire slot holds another totem (maintained, with an enemy within 8 yards).
-    //  5. AoE only: Fire Nova, then Flame Shock on every enemy near the target that lacks it.
-    //  6. Flame Shock on the target (refresh), Stormstrike (melee reach), Lightning Bolt at 5 stacks of Maelstrom Weapon, Earth Shock,
-    //     Fire Nova as the filler (needs a fire totem up).
+    //  5. AoE only: Fire Nova.
+    //  6. Lightning Bolt at 5 stacks of Maelstrom Weapon; the four element strikes, whichever is ready (target in melee reach):
+    //     Stormstrike (wind), Lava Lash (fire), Frost Strike (frost), Rock Slide (earth); Fire Nova as the filler (needs a fire totem up).
+    // 2026-11-22: Teddy's strikes 1500043-1500045 (one rank, attack power scaled, own 8 s cooldowns) replace Flame Shock and Earth Shock.
     namespace Shaman
     {
         constexpr uint32 WindfuryWeapon     = 8232;
@@ -1696,17 +1697,16 @@ namespace ForeverSingleButton
         constexpr uint32 WindfuryTotem      = 8512;
         constexpr uint32 MagmaTotem         = 8187;
         constexpr uint32 RageOfTheFarseer   = 425336;
-        constexpr uint32 FireNova           = 408341;   // NOT confirmed by Teddy yet (first castable Fire Nova row in the shaman spellbook)
-        constexpr uint32 FlameShock         = 8050;
+        constexpr uint32 FireNova           = 408341;   // rank 1, confirmed by Teddy (Wowhead player abilities)
         constexpr uint32 Stormstrike        = 17364;
+        constexpr uint32 LavaLash           = 1500043;  // Teddy's strike, level 10
+        constexpr uint32 FrostStrike        = 1500044;  // Teddy's strike, level 20
+        constexpr uint32 RockSlide          = 1500045;  // Teddy's strike, level 30
         constexpr uint32 LightningBolt      = 403;
-        constexpr uint32 EarthShock         = 8042;
-        constexpr uint32 MaelstromWeapon    = 408505;   // the stacking buff (408498 is the passive); NOT confirmed by Teddy yet
+        constexpr uint32 MaelstromWeapon    = 408505;   // the stacking buff (408498 is the passive); spell editor shows it as the buff
         constexpr uint32 MaelstromStacks    = 5;
         constexpr uint32 AoeTargets         = 2;
         constexpr float AoeRadius           = 10.0f;
-        constexpr float SpreadRadius        = 30.0f;
-        constexpr int32 RefreshMs           = 2000;
         // Totem slots (index in m_SummonSlot after SUMMON_SLOT_TOTEM)
         constexpr uint32 FireSlot = 0, EarthSlot = 1, WaterSlot = 2, AirSlot = 3;
         // Every rank of Magma Totem, to recognise the totem standing in the fire slot
@@ -1817,35 +1817,20 @@ namespace ForeverSingleButton
 
         bool const aoe = CountEnemies(caster, target, Shaman::AoeRadius) >= Shaman::AoeTargets;
 
-        // 5. Area: Fire Nova first, Flame Shock on the other enemies
+        // 5. Area: Fire Nova first
         if (aoe && fireUp)
             if (uint32 const spellId = pick(Shaman::FireNova))
                 return spellId;
-        if (aoe)
-            if (uint32 const spellId = active(Shaman::FlameShock))
-                if (Usable(caster, spellId) && !NeedsAuraOrRefresh(caster, target, spellId, Shaman::RefreshMs))
-                    if (Unit* enemy = SpreadTarget(caster, target, spellId, Shaman::SpreadRadius, false,
-                        [&](Unit const* unit) { return NeedsAuraOrRefresh(caster, unit, spellId, Shaman::RefreshMs); }))
-                    {
-                        target = enemy;
-                        return spellId;
-                    }
 
-        // 6. Single target
-        if (uint32 const spellId = pick(Shaman::FlameShock))
-            if (NeedsAuraOrRefresh(caster, target, spellId, Shaman::RefreshMs))
-                return spellId;
-
-        if (caster->IsWithinMeleeRange(target))
-            if (uint32 const spellId = pick(Shaman::Stormstrike))
-                return spellId;
-
+        // 6. Lightning Bolt at full Maelstrom, then whichever element strike is off cooldown
         if (caster->GetAuraCount(Shaman::MaelstromWeapon) >= Shaman::MaelstromStacks)
             if (uint32 const spellId = pick(Shaman::LightningBolt))
                 return spellId;
 
-        if (uint32 const spellId = pick(Shaman::EarthShock))
-            return spellId;
+        if (caster->IsWithinMeleeRange(target))
+            for (uint32 firstRank : { Shaman::Stormstrike, Shaman::LavaLash, Shaman::FrostStrike, Shaman::RockSlide })
+                if (uint32 const spellId = pick(firstRank))
+                    return spellId;
 
         if (fireUp)
             if (uint32 const spellId = pick(Shaman::FireNova))
