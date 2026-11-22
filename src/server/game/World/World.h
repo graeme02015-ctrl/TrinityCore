@@ -220,7 +220,9 @@ enum WorldBoolConfigs : uint32
     CONFIG_CLASSIC_SECURED_BAG_SLOTS_FOR_ALL,
     CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH,
     CONFIG_CLASSIC_FOREVER_KILL_XP,
+    CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK,
     CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS,
+    CONFIG_CLASSIC_FIRST_TAG_OWNS_MOB,
     CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS,
     CONFIG_FOREVER_VANILLA_AOE,
     CONFIG_PATHFINDING_PREFER_ROADS,
@@ -609,6 +611,11 @@ class TC_GAME_API World
         static World* instance();
 
         static std::atomic<uint32> m_worldLoopCounter;
+
+        // True when called on the thread that runs startup and World::Update (the world thread),
+        // false on map update threads, network threads and before startup. Lets module code check
+        // that it may touch world-thread-only state, or queue the work for the next world tick.
+        static bool IsInWorldThread();
 
         WorldSession* FindSession(uint32 id) const;
         void AddSession(WorldSession* s);

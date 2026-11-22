@@ -26,6 +26,7 @@
 #include "CharacterPackets.h"
 #include "ChatPackets.h"
 #include "ClientConfigPackets.h"
+#include "CombatLogWatch.h"
 #include "Containers.h"
 #include "DatabaseEnv.h"
 #include "FriendsService.h"
@@ -638,7 +639,7 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
         if (std::ranges::any_of(m_Socket, [](std::shared_ptr<WorldSocket> const& s) { return s && !s->IsOpen(); }))
         {
             expireTime -= expireTime > diff ? diff : expireTime;
-            if (expireTime < diff || forceExit || !GetPlayer())
+            if (expireTime < diff || forceExit.load(std::memory_order_relaxed) || !GetPlayer())
             {
                 for (std::shared_ptr<WorldSocket>& socket : m_Socket)
                 {
@@ -673,6 +674,9 @@ void WorldSession::LogoutPlayer(bool save)
         // Captured early because the bot-only per-character offline write
         // below runs after _player is nulled out by SetPlayer(nullptr).
         uint64 const playerGuidLow = _player->GetGUID().GetCounter();
+
+        // a GM's combat log watch (.gm combatlog) ends with the GM's logout
+        CombatLogWatch::Stop(_player->GetGUID());
 
         if (!_player->GetLootGUID().IsEmpty())
             DoLootReleaseAll();
@@ -838,14 +842,14 @@ void WorldSession::KickPlayer(std::string_view reason)
     // A headless bot session has no socket to close; flag the exit directly so BotSession::Update
     // logs the bot out and the session manager reaps it (failed logins, GM kick/ban).
     if (IsBot())
-        forceExit = true;
+        forceExit.store(true, std::memory_order_relaxed);
 
     for (std::shared_ptr<WorldSocket> const& socket : m_Socket)
     {
         if (socket)
         {
             socket->CloseSocket();
-            forceExit = true;
+            forceExit.store(true, std::memory_order_relaxed);
         }
     }
 }
