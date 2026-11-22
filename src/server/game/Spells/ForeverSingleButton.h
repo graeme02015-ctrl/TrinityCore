@@ -656,9 +656,11 @@ namespace ForeverSingleButton
     }
 
     // Hunter. First ranks (given by Teddy from Forever).
-    // Marksmanship order: Hunter's Mark (target lacks it), Auto Shot when it is not running, with 2 or more enemies around the target
-    // Multi-Shot when ready, Serpent Sting (target lacks the caster's own), Arcane Shot, Aimed Shot, Sniper Shot.
-    // Volley (3 or more enemies around the target, after Hunter's Mark) is back on this list since 2026-11-17.
+    // Marksmanship = "Elemental Sniper" (Teddy, 2026-11-21), replaces the old Marksmanship order:
+    // Aspect of the Hawk (caster lacks it), Exhileration (below 25% health), Hunter's Mark (target carries none), Volley (3 or more
+    // enemies around the target), Frost Sting, Immolation Sting, Serpent Sting (each when the target lacks the caster's own),
+    // Sniper Shot, Aimed Shot, Arcane Sting (filler).
+    // ArcaneShot and MultiShot stay here because the Beast Mastery list still uses ArcaneShot.
     namespace Hunter
     {
         constexpr uint32 HuntersMark  = 1130;
@@ -669,6 +671,12 @@ namespace ForeverSingleButton
         constexpr uint32 MultiShot    = 2643;
         constexpr uint32 Volley       = 1510;
         constexpr uint32 AutoShot     = 75;
+        constexpr uint32 AspectOfTheHawk = 13165;
+        constexpr uint32 FrostSting      = 1500033;  // custom
+        constexpr uint32 ImmolationSting = 1500028;  // custom, ranks 1500028-1500032
+        constexpr uint32 ArcaneSting     = 1500040;  // custom; must be the RANK 1 id (the chain is walked up from it)
+        constexpr uint32 Exhileration    = 1500021;  // same as HunterSpec::Exhileration (that namespace comes later in the file)
+        constexpr float ExhilerationHealthPct = 25.0f;
         constexpr float AreaRadius    = 8.0f;
         constexpr uint32 VolleyTargets = 3;   // 3 or more enemies around the target: Volley at the target's spot
     }
@@ -683,6 +691,16 @@ namespace ForeverSingleButton
             return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
         };
 
+        // Aspect of the Hawk: when the hunter does not have it on
+        if (uint32 const spellId = pick(Hunter::AspectOfTheHawk))
+            if (!caster->HasAura(spellId))
+                return spellId;
+
+        // Exhileration: the hunter's own health below 25% of max (self heal; on cooldown the list just runs on)
+        if (caster->GetHealthPct() < Hunter::ExhilerationHealthPct)
+            if (uint32 const spellId = pick(Hunter::Exhileration))
+                return spellId;
+
         // Hunter's Mark: when the target carries none (anyone's, a target holds one mark)
         if (uint32 const spellId = pick(Hunter::HuntersMark))
             if (NeedsAura(caster, target, spellId, true))
@@ -693,21 +711,14 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Hunter::Volley))
                 return spellId;
 
-        // Auto Shot: started when it is not running. It has no global cooldown.
-        if (!caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && caster->HasActiveSpell(Hunter::AutoShot))
-            return Hunter::AutoShot;
+        // Stings: each when the target does not carry the caster's own
+        for (uint32 firstRank : { Hunter::FrostSting, Hunter::ImmolationSting, Hunter::SerpentSting })
+            if (uint32 const spellId = pick(firstRank))
+                if (NeedsAura(caster, target, spellId))
+                    return spellId;
 
-        // 2 or more enemies: Multi-Shot when ready
-        if (CountEnemies(caster, target, Hunter::AreaRadius) >= 2)
-            if (uint32 const spellId = pick(Hunter::MultiShot))
-                return spellId;
-
-        // Serpent Sting: when the target does not carry the caster's own
-        if (uint32 const spellId = pick(Hunter::SerpentSting))
-            if (NeedsAura(caster, target, spellId))
-                return spellId;
-
-        for (uint32 firstRank : { Hunter::ArcaneShot, Hunter::AimedShot, Hunter::SniperShot })
+        // Shots, then Arcane Sting as the filler
+        for (uint32 firstRank : { Hunter::SniperShot, Hunter::AimedShot, Hunter::ArcaneSting })
             if (uint32 const spellId = pick(firstRank))
                 return spellId;
 
@@ -794,9 +805,6 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Hunter::Volley))
                 return spellId;
 
-        // Auto Shot: started when it is not running. It has no global cooldown.
-        if (!caster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && caster->HasActiveSpell(Hunter::AutoShot))
-            return Hunter::AutoShot;
 
         // Exhileration: the hunter's own health below 25% of max -> heal first (self cast, ignores the enemy target).
         // pick() already checks known + cooldown + mana, so on cooldown the list just runs on.
@@ -810,9 +818,19 @@ namespace ForeverSingleButton
         if (uint32 const spellId = pick(HunterSpec::BestialWrath))
             return spellId;
 
+        // Serpent Sting: only out of melee reach (in melee, Serpent Slash keeps it up)
+        if (!caster->IsWithinMeleeRange(target))
+            if (uint32 const spellId = pick(Hunter::SerpentSting))
+                if (NeedsAura(caster, target, spellId))
+            return spellId;
+		
+		// Summon Hawk
+        if (uint32 const spellId = HunterSummonHawk(caster))
+            return spellId;
+
         // Out of melee reach: ranged shots instead of nothing
         if (!caster->IsWithinMeleeRange(target))
-        {
+        {	
             for (uint32 firstRank : { Hunter::ArcaneShot, Hunter::AimedShot, Hunter::SniperShot })
                 if (uint32 const spellId = pick(firstRank))
                     return spellId;
@@ -854,9 +872,6 @@ namespace ForeverSingleButton
             if (NeedsAura(caster, target, spellId, true))
                 return spellId;
 			
-        if (uint32 const spellId = HunterSummonHawk(caster))
-            return spellId;
-
         // Explosive Trap with 3 or more enemies around the target, else Immolation Trap. Not both: when the one that fits cannot be
         // cast (the traps share their cooldown) the list runs on.
         if (caster->GetDistance(target) <= HunterSpec::TrapReach)
@@ -1686,10 +1701,10 @@ namespace ForeverSingleButton
                 }
             case CLASS_HUNTER:
                 // The hunter button keeps the Marksmanship list. The universal button and the .sba command go by talents: Beast
-                // Mastery (first tab), Marksmanship (second tab, also the default with no points spent), Survival (third tab).
+                // Mastery (first tab, also the default with no points spent since 2026-11-20), Marksmanship (second tab), Survival (third tab).
                 if (buttonId == HunterSpellId)
                     return PickHunter(caster, target);
-                switch (DominantTalentTab(caster, 1))
+                switch (DominantTalentTab(caster, 0))
                 {
                     case 0: return PickBeastMasteryHunter(caster, target);
                     case 2: return PickSurvivalHunter(caster, target);
