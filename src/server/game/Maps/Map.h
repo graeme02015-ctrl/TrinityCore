@@ -45,14 +45,11 @@
 #include <mutex>
 #include <set>
 #include <unordered_set>
-<<<<<<< HEAD
 #ifdef ELUNA
 #include "LuaValue.h"
 #include "ElunaMgr.h"
 #endif
-=======
 #include <vector>
->>>>>>> upstream/forever-bots
 
 class BaseEntity;
 class Battleground;

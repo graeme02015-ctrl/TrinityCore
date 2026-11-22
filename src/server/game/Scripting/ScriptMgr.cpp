@@ -1757,18 +1757,15 @@ bool ScriptMgr::OnItemUse(Player* player, Item* item, SpellCastTargets const& ta
     ASSERT(player);
     ASSERT(item);
 
-<<<<<<< HEAD
 #ifdef ELUNA
     if (Eluna* e = player->GetEluna())
         if (!e->OnUse(player, item, targets))
             return true;
 #endif
-=======
     // Also for items without a ScriptName: ItemScript below only knows the item's own script.
     FOR_SCRIPTS(PlayerScript, itr, end)
         if (itr->second->OnItemUse(player, item, targets, castId))
             return true;
->>>>>>> upstream/forever-bots
 
     GET_SCRIPT_RET(ItemScript, item->GetScriptId(), tmpscript, false);
     return tmpscript->OnUse(player, item, targets, castId);
