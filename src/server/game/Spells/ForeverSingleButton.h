@@ -21,6 +21,7 @@
 #include <array>
 #include "CellImpl.h"
 #include "DB2Stores.h"
+#include "ForeverComboPoints.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "ObjectAccessor.h"
@@ -531,7 +532,7 @@ namespace ForeverSingleButton
 
     // Fury warrior. Rage is held x10 (Cleave 650 = 65 rage). The button never changes stance: Usable() skips what the current stance refuses
     // (Overpower and Execute are Battle Stance spells, Recklessness and Whirlwind Berserker Stance ones in classic) and the list runs on.
-    // Order: Battle Shout (not on self), Recklessness, Death Wish, Sunder Armor (rage above 80, target under 5 stacks of it from anyone),
+    // Order: Battle Shout (not on self), Recklessness, Death Wish, Sunder Armor (target lacks it from anyone),
     // Rend (target lacks the caster's own), Thunder Clap (target in melee range), Execute (target below 20% health), Cleave (rage above 65), Overpower (rage below 30), Bloodthirst, Whirlwind.
     namespace Fury
     {
@@ -547,7 +548,6 @@ namespace ForeverSingleButton
         constexpr uint32 Overpower    = 7384;
         constexpr uint32 Bloodthirst  = 23881;
         constexpr uint32 Whirlwind    = 1680;
-        constexpr uint32 SunderStacks = 5;
     }
 
     inline uint32 PickFuryWarrior(Player* caster, Unit const* target)
@@ -569,14 +569,10 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(firstRank))
                 return spellId;
 
-        // Sunder Armor: above 80 rage, until the target has 5 stacks. Sunder from different players does not stack separately, so the
-        // stacks are counted whoever cast them (GetAuraCount sums the applications of the spell id on the unit, from any caster).
-        if (rage > 800)
-            if (uint32 const spellId = pick(Fury::SunderArmor))
-                if (target->GetAuraCount(spellId) < Fury::SunderStacks)
-                    if (SpellInfo const* sunderInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
-                        if (!target->IsImmunedToSpell(sunderInfo, 0xFFFFFFFFu, caster) && !target->IsImmunedToDamage(caster, sunderInfo))
-                            return spellId;
+        // Sunder Armor: a single stack now (300% effect), so cast it when the target does not carry it from anyone. No rage gate, it costs 15.
+        if (uint32 const spellId = pick(Fury::SunderArmor))
+            if (NeedsAura(caster, target, spellId, true))
+                return spellId;
 
         // Rend: when the target does not carry the caster's own
         if (uint32 const spellId = pick(Fury::Rend))
@@ -592,12 +588,6 @@ namespace ForeverSingleButton
         if (target->GetHealthPct() < 20.0f)
             if (uint32 const spellId = pick(Fury::Execute))
                 return spellId;
-
-        // Cleave: above 65 rage, and none queued for the next swing already
-        if (rage > 650 && !caster->GetCurrentSpell(CURRENT_MELEE_SPELL))
-            for (uint32 firstRank : { Fury::Cleave, Fury::CleaveFirst })
-                if (uint32 const spellId = pick(firstRank))
-                    return spellId;
 
         // Overpower: below 30 rage (Usable checks the dodge aura state it needs)
         if (rage < 300)
@@ -622,6 +612,7 @@ namespace ForeverSingleButton
         constexpr uint32 Rend             = 772;
         constexpr uint32 ThunderClap      = 6343;
         constexpr uint32 Overpower        = 7384;
+		constexpr uint32 SunderArmor      = 7386;
         constexpr uint32 MortalStrike     = 12294;
         constexpr uint32 MortalStrikeLast = 21553;
         constexpr uint32 SpearingStrike   = 1310222;
@@ -637,6 +628,11 @@ namespace ForeverSingleButton
             uint32 const spellId = caster->ResolveSupersededRank(firstRank);
             return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
         };
+
+        // Sunder Armor: a single stack now (300% effect), so cast it when the target does not carry it from anyone. No rage gate, it costs 15.
+        if (uint32 const spellId = pick(Arms::SunderArmor))
+            if (NeedsAura(caster, target, spellId, true))
+                return spellId;
 
         // Rend: when the target does not carry the caster's own
         if (uint32 const spellId = pick(Arms::Rend))
@@ -1207,7 +1203,8 @@ namespace ForeverSingleButton
             uint32 const spellId = caster->ResolveSupersededRank(firstRank);
             return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
         };
-        int32 const comboPoints = caster->GetClassicComboTarget() == target->GetGUID() ? caster->GetPower(POWER_COMBO_POINTS) : 0;
+        // Forever: player-wide combo points (points count on any target; off = points of this target only)
+        int32 const comboPoints = (FOREVER_PLAYER_WIDE_COMBO_POINTS || caster->GetClassicComboTarget() == target->GetGUID()) ? caster->GetPower(POWER_COMBO_POINTS) : 0;
 
         // Blade Flurry: when the caster does not have it
         if (uint32 const spellId = pick(Rogue::BladeFlurry))
@@ -1415,7 +1412,8 @@ namespace ForeverSingleButton
             return DruidFormSpell(caster, Cat::CatForm);
 
         int32 const energy = caster->GetPower(POWER_ENERGY);
-        int32 const comboPoints = caster->GetClassicComboTarget() == target->GetGUID() ? caster->GetPower(POWER_COMBO_POINTS) : 0;
+        // Forever: player-wide combo points (points count on any target; off = points of this target only)
+        int32 const comboPoints = (FOREVER_PLAYER_WIDE_COMBO_POINTS || caster->GetClassicComboTarget() == target->GetGUID()) ? caster->GetPower(POWER_COMBO_POINTS) : 0;
 
         // Shifting Power: below 50 energy
         if (energy < 50)

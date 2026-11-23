@@ -20,6 +20,7 @@
 // so the scripts read aurEff->GetAmount() and never hardcode rank values. Tooltip formulas quoted below are the raw client Spell.db2 ones.
 
 #include "ScriptMgr.h"
+#include "ForeverComboPoints.h"
 #include "GameTime.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
@@ -1643,7 +1644,9 @@ class classic_talent_dru_blood_frenzy : public AuraScript
             Unit* target = eventInfo.GetActionTarget();
             if (druid->GetClassicComboTarget() != target->GetGUID())
             {
-                druid->SetPower(POWER_COMBO_POINTS, 0);
+                // Forever: player-wide combo points (keep the points on a new target)
+                if (!FOREVER_PLAYER_WIDE_COMBO_POINTS)
+                    druid->SetPower(POWER_COMBO_POINTS, 0);
                 druid->SetClassicComboTarget(target->GetGUID());
             }
             druid->SetPower(POWER_COMBO_POINTS, druid->GetPower(POWER_COMBO_POINTS) + 1);

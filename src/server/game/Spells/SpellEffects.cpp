@@ -16,6 +16,7 @@
  */
 
 #include "Spell.h"
+#include "ForeverComboPoints.h"
 #include "AccountMgr.h"
 #include "AreaTrigger.h"
 #include "AzeriteEmpoweredItem.h"
@@ -1699,7 +1700,9 @@ void Spell::EffectEnergize()
         {
             if (unitCaster->GetClassicComboTarget() != comboTarget->GetGUID())
             {
-                unitCaster->SetPower(POWER_COMBO_POINTS, 0);
+                // Forever: player-wide combo points (keep the points on a new target, warriors unchanged)
+                if (!FOREVER_PLAYER_WIDE_COMBO_POINTS || unitCaster->GetClass() == CLASS_WARRIOR)
+                    unitCaster->SetPower(POWER_COMBO_POINTS, 0);
                 unitCaster->SetClassicComboTarget(comboTarget->GetGUID());
             }
         }

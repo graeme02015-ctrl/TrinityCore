@@ -17,6 +17,7 @@
 
 #include "Player.h"
 #include "ClassicWeaponImbue.h"
+#include "ForeverComboPoints.h"
 #include "CombatEnchantProc.h"
 #include "DeathRecap.h"
 #include "AreaTrigger.h"
@@ -1019,8 +1020,14 @@ void Player::Update(uint32 p_time)
 
     UpdatePvPFlag(now);
 
+    // Forever: player-wide combo points. Points stay on the player; the client only shows them while ClassicComboTarget is the
+    // current target, so keep that field on the current selection (a dead or missing target keeps the points)
+    if (FOREVER_PLAYER_WIDE_COMBO_POINTS && GetClass() != CLASS_WARRIOR)
+    {
+        ForeverSyncComboTarget(this);
+    }
     // Classic 1.60: combo points are lost when their target dies or is gone
-    if (ObjectGuid comboTarget = GetClassicComboTarget(); !comboTarget.IsEmpty())
+    else if (ObjectGuid comboTarget = GetClassicComboTarget(); !comboTarget.IsEmpty())
     {
         Unit* target = ObjectAccessor::GetUnit(*this, comboTarget);
         if (!target || !target->IsAlive())

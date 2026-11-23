@@ -622,11 +622,49 @@ void Spell::InitExplicitTargets(SpellCastTargets const& targets)
 {
     m_targets = targets;
 
-    // Classic 1.60: shaman weapon imbues (Rockbiter, Flametongue, ...) enchant the main hand weapon without an item target
-    if (!m_targets.GetItemTarget() && m_spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+    // Classic 1.60: shaman weapon imbues (Rockbiter, Flametongue, ...) are cast without an item target.
+    // Forever 2026-11-23 (dual wield Enhancement): pick the weapon like retail did with two weapons:
+    //  1. the main hand when it has no temporary enchant, else 2. an off hand weapon with no temporary enchant,
+    //  else (both enchanted) 3. refresh the hand that already holds this spell's enchant (the one with less time left if both do),
+    //  else 4. the main hand.
+    // 2026-11-23: the client sends the main hand as the item target itself, so a spellbook cast (no cast item) that targets nothing
+    // or the main hand is re-targeted here as well. Poisons and stones are item casts (m_CastItem) and keep the weapon the player clicked.
+    if (!m_CastItem && m_spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
         if (Player* player = m_caster->ToPlayer())
-            if (Item* weapon = player->GetWeaponForAttack(BASE_ATTACK))
+            if (!m_targets.GetItemTarget() || m_targets.GetItemTarget() == player->GetWeaponForAttack(BASE_ATTACK))
+        {
+            Item* mainHand = player->GetWeaponForAttack(BASE_ATTACK);
+            Item* offHand = player->GetWeaponForAttack(OFF_ATTACK);
+
+            uint32 spellEnchantId = 0;
+            for (SpellEffectInfo const& spellEffectInfo : m_spellInfo->GetEffects())
+                if (spellEffectInfo.IsEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+                    spellEnchantId = uint32(spellEffectInfo.MiscValue);
+
+            Item* weapon = mainHand;
+            if (mainHand && offHand && mainHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT))
+            {
+                bool const mainHasOwn = spellEnchantId && mainHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) == spellEnchantId;
+                bool const offHasOwn = spellEnchantId && offHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) == spellEnchantId;
+                if (!offHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT))
+                    weapon = offHand;
+                else if (offHasOwn && !mainHasOwn)
+                    weapon = offHand;
+                else if (offHasOwn && mainHasOwn
+                    && offHand->GetEnchantmentDuration(TEMP_ENCHANTMENT_SLOT) < mainHand->GetEnchantmentDuration(TEMP_ENCHANTMENT_SLOT))
+                    weapon = offHand;
+            }
+            else if (!mainHand)
+                weapon = offHand;
+
+            TC_LOG_INFO("server.worldserver", "Forever imbue: spell {} main hand {} (temp enchant {}), off hand {} (temp enchant {}) -> {}", m_spellInfo->Id,
+                mainHand ? mainHand->GetEntry() : 0, mainHand ? mainHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) : 0,
+                offHand ? offHand->GetEntry() : 0, offHand ? offHand->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) : 0,
+                weapon == offHand && offHand ? "off hand" : "main hand");
+
+            if (weapon)
                 m_targets.SetItemTarget(weapon);
+        }
 
     // this function tries to correct spell explicit targets for spell
     // client doesn't send explicit targets correctly sometimes - we need to fix such spells serverside

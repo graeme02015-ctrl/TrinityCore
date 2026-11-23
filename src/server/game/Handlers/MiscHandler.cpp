@@ -20,6 +20,7 @@
 #include "AchievementMgr.h"
 #include "AchievementPackets.h"
 #include "AreaTriggerPackets.h"
+#include "ForeverComboPoints.h"
 #include "Battleground.h"
 #include "CellImpl.h"
 #include "CharacterPackets.h"
@@ -408,6 +409,8 @@ void WorldSession::HandleRequestCemeteryList(WorldPackets::Misc::RequestCemetery
 void WorldSession::HandleSetSelectionOpcode(WorldPackets::Misc::SetSelection& packet)
 {
     _player->SetSelection(packet.Selection);
+    // Forever: player-wide combo points (move the combo target to the new selection at once, not at the next Player::Update)
+    ForeverSyncComboTarget(_player);
 }
 
 void WorldSession::HandleStandStateChangeOpcode(WorldPackets::Misc::StandStateChange& packet)
