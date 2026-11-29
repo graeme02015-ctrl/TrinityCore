@@ -566,6 +566,19 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                 case TraitCurrencyType::TraitSourced:
                     if (std::vector<TraitCurrencySourceEntry const*> const* currencySources = Trinity::Containers::MapGetValuePtr(_traitCurrencySourcesByCurrency, currency->ID))
                     {
+                        // Classic 1.60 Legacy perk Talented: talent points every level from its start level instead of from level 10
+                        // (class talent currency 3820: one point per level 10-60, SourcedMax 51 stays the limit). The level rows are
+                        // reached (10 - start level) levels early, so with Talented 5/5 the level 10 row comes at 5, 11 at 6 and so on.
+                        // This used to add a flat (10 - start level) points on top instead, which ignored Rate.Talent: with Rate.Talent 2
+                        // and Talented 5/5 the client offered 12 points at level 10 (rows 10-15, two each) but the server allowed
+                        // 2 + 5 = 7, so Apply Changes failed (Teddy, 2026-11-25). Counting the real (rate-changed) rows keeps both equal.
+                        static constexpr int32 ClassicTalentCurrencyID = 3820;
+                        static constexpr int32 ClassicFirstTalentLevel = 10;
+                        int32 talentedLevelShift = 0;
+                        if (currency->ID == ClassicTalentCurrencyID)
+                            if (int32 startLevel = player.GetClassicTalentedStartLevel(); startLevel > 0 && startLevel < ClassicFirstTalentLevel)
+                                talentedLevelShift = ClassicFirstTalentLevel - startLevel;
+
                         for (TraitCurrencySourceEntry const* currencySource : *currencySources)
                         {
                             if (currencySource->QuestID && !player.IsQuestRewarded(currencySource->QuestID))
@@ -575,29 +588,14 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                             if (currencySource->AchievementID && !player.HasAchievedOnAccount(currencySource->AchievementID))
                                 continue;
 
-                            if (currencySource->PlayerLevel && player.GetLevel() < currencySource->PlayerLevel)
+                            int32 levelShift = (!currencySource->QuestID && !currencySource->AchievementID && !currencySource->TraitNodeEntryID) ? talentedLevelShift : 0;
+                            if (currencySource->PlayerLevel && player.GetLevel() + levelShift < currencySource->PlayerLevel)
                                 continue;
 
                             if (currencySource->TraitNodeEntryID && !hasTraitNodeEntry(currencySource->TraitNodeEntryID))
                                 continue;
 
                             currencies[currencySource->TraitCurrencyID] += currencySource->Amount;
-                        }
-
-                        // Classic 1.60 Legacy perk Talented: talent points every level from its start level instead of from level 10
-                        // (class talent currency 3820: one point per level 10-60, SourcedMax 51 stays the limit)
-                        static constexpr int32 ClassicTalentCurrencyID = 3820;
-                        static constexpr int32 ClassicFirstTalentLevel = 10;
-                        if (currency->ID == ClassicTalentCurrencyID)
-                        {
-                            if (int32 startLevel = player.GetClassicTalentedStartLevel(); startLevel > 0 && startLevel < ClassicFirstTalentLevel)
-                            {
-                                int32 extra = std::max(0, std::min(player.GetLevel(), ClassicFirstTalentLevel - 1) - startLevel + 1);
-                                int32& amount = currencies[currency->ID];
-                                amount += extra;
-                                if (currency->SourcedMax > 0)
-                                    amount = std::min(amount, currency->SourcedMax);
-                            }
                         }
 
                         // SourcedMax is the most a trait-sourced currency gives, whatever was earned: the account earns more Legacy

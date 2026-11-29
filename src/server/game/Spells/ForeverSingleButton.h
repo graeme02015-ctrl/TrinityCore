@@ -464,7 +464,10 @@ namespace ForeverSingleButton
 
     inline uint32 PickDemonologyWarlock(Player* caster, Unit*& target)
     {
-        // Curse of the Elements, Immolate, Corruption on the target
+        // Bane of Agony, Curse of the Elements, Immolate, Corruption on the target
+		if (uint32 const spellId = WarlockPick(caster, WarlockSpec::BaneOfAgony))
+            if (NeedsAuraOrRefresh(caster, target, spellId, WarlockSpec::RefreshMs))
+                return spellId;
         if (uint32 const spellId = WarlockPick(caster, WarlockSpec::CurseOfTheElements))
             if (NeedsAuraOrRefresh(caster, target, spellId, WarlockSpec::RefreshMs, true))
                 return spellId;
@@ -488,6 +491,15 @@ namespace ForeverSingleButton
         return WarlockPick(caster, WarlockSpec::ShadowBolt);
     }
 
+    // Battle Shout (first rank 6673): the rank the warrior holds, when it is usable and the caster does not carry it. All three warrior lists use it.
+    inline uint32 PickBattleShout(Player* caster)
+    {
+        uint32 const spellId = caster->ResolveSupersededRank(6673u);
+        if (caster->HasActiveSpell(spellId) && Usable(caster, spellId) && !caster->HasAura(spellId) && !caster->HasAura(6673u))
+            return spellId;
+        return 0;
+    }
+
     // Protection warrior. Rage is held x10 (Shield Slam 200 = 20 rage). Revenge and Shield Block need Defensive Stance (Rend and Thunder Clap
     // also work in Battle Stance), the button never changes stance: out of it they are skipped and the rest of the list runs.
     // Order: Revenge, Heroic Strike (rage above 50), Demoralizing Shout, Rend (each when the target lacks the caster's own),
@@ -506,6 +518,10 @@ namespace ForeverSingleButton
             return spellId && Usable(caster, spellId) ? spellId : 0;
         };
         int32 const rage = caster->GetPower(POWER_RAGE);
+
+        // Battle Shout: when the caster does not carry it
+        if (uint32 const spellId = PickBattleShout(caster))
+            return spellId;
 
         // Revenge
         if (uint32 const spellId = pick(6572u))
@@ -560,9 +576,8 @@ namespace ForeverSingleButton
         int32 const rage = caster->GetPower(POWER_RAGE);
 
         // Battle Shout: when the caster does not carry it
-        if (uint32 const spellId = pick(Fury::BattleShout))
-            if (!caster->HasAura(spellId))
-                return spellId;
+        if (uint32 const spellId = PickBattleShout(caster))
+            return spellId;
 
         // Recklessness, Death Wish: when ready
         for (uint32 firstRank : { Fury::Recklessness, Fury::DeathWish })
@@ -628,6 +643,10 @@ namespace ForeverSingleButton
             uint32 const spellId = caster->ResolveSupersededRank(firstRank);
             return caster->HasActiveSpell(spellId) && Usable(caster, spellId) ? spellId : 0;
         };
+
+        // Battle Shout: when the caster does not carry it
+        if (uint32 const spellId = PickBattleShout(caster))
+            return spellId;
 
         // Sunder Armor: a single stack now (300% effect), so cast it when the target does not carry it from anyone. No rage gate, it costs 15.
         if (uint32 const spellId = pick(Arms::SunderArmor))
@@ -1251,10 +1270,10 @@ namespace ForeverSingleButton
     {
         constexpr uint32 EclipseBuff    = 408255;
         constexpr uint32 EclipsePassive = 408248;
-        constexpr uint32 Starfire       = 2912;
-        constexpr uint32 InsectSwarm    = 5570;
-        constexpr uint32 Moonfire       = 8921;
-        constexpr uint32 Wrath          = 5176;
+        constexpr uint32 Starfire       = 25298;
+        constexpr uint32 InsectSwarm    = 24977;
+        constexpr uint32 Moonfire       = 9835;
+        constexpr uint32 Wrath          = 9912;
         constexpr uint32 MoonkinForm    = 24858;
         constexpr uint32 Hurricane      = 16914;
         constexpr uint32 HurricaneTargets = 3;   // 3 or more enemies around the target: Hurricane at the target's spot

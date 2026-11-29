@@ -614,7 +614,13 @@ void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bo
     float attackPowerMod = std::max(GetAPMultiplier(attType, normalized), 0.25f);
 
     // Classic 1.60: vanilla 14 attack power per 1 damage per second (retail 3.5 made a level 1 hunter hit for 37)
-    float baseValue  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / 14.0f * attackPowerMod;
+    // Classic: wands ignore ranged attack power (agility based AP made a level 8 mage's wand hit for 194)
+    bool ignoreAttackPower = false;
+    if (attType == RANGED_ATTACK && (GetClassMask() & CLASSMASK_WAND_USERS))
+        if (Item const* ranged = GetWeaponForAttack(RANGED_ATTACK, true))
+            ignoreAttackPower = ranged->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_WEAPON_WAND;
+    float const attackPowerValue = ignoreAttackPower ? 0.0f : GetTotalAttackPowerValue(attType, false);
+    float baseValue  = GetFlatModifierValue(unitMod, BASE_VALUE) + attackPowerValue / 14.0f * attackPowerMod;
     float basePct    = GetPctModifierValue(unitMod, BASE_PCT);
     float totalValue = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float totalPct   = addTotalPct ? GetPctModifierValue(unitMod, TOTAL_PCT) : 1.0f;
