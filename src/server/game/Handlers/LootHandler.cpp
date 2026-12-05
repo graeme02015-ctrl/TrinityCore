@@ -35,6 +35,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ScriptMgr.h"
 #include "SpellMgr.h"
 #include "World.h"
 
@@ -179,6 +180,7 @@ void WorldSession::HandleLootMoneyOpcode(WorldPackets::Loot::LootMoney& /*packet
 
                 (*i)->ModifyMoney(goldPerPlayer + goldMod);
                 (*i)->UpdateCriteria(CriteriaType::MoneyLootedFromCreatures, goldPerPlayer);
+                sScriptMgr->OnPlayerLootMoney(*i, goldPerPlayer + goldMod);
 
                 WorldPackets::Loot::LootMoneyNotify packet;
                 packet.Money = goldPerPlayer;
@@ -193,6 +195,7 @@ void WorldSession::HandleLootMoneyOpcode(WorldPackets::Loot::LootMoney& /*packet
 
             player->ModifyMoney(loot->gold + goldMod);
             player->UpdateCriteria(CriteriaType::MoneyLootedFromCreatures, loot->gold);
+            sScriptMgr->OnPlayerLootMoney(player, loot->gold + goldMod);
 
             WorldPackets::Loot::LootMoneyNotify packet;
             packet.Money = loot->gold;

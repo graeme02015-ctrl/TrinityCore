@@ -265,6 +265,8 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 if (!e->OnChat(sender, type, lang, msg))
                     return ChatMessageResult::Ok;
 #endif
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
 
             sender->Say(msg, lang);
             sScriptMgr->OnPlayerChatSent(sender, type, lang, msg);
@@ -287,6 +289,8 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 if (!e->OnChat(sender, type, LANG_UNIVERSAL, msg))
                     return ChatMessageResult::Ok;
 #endif
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
 
             sender->TextEmote(msg);
             break;
@@ -308,6 +312,8 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 if (!e->OnChat(sender, type, lang, msg))
                     return ChatMessageResult::Ok;
 #endif
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
 
             sender->Yell(msg, lang);
             sScriptMgr->OnPlayerChatSent(sender, type, lang, msg);
@@ -390,6 +396,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                     }
                 }
             }
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, receiver))
+                return ChatMessageResult::BlockedByScript;
+
             GetPlayer()->Whisper(msg, lang, receiver);
             sScriptMgr->OnPlayerChatSent(GetPlayer(), type, lang, msg, receiver);
             break;
@@ -406,6 +415,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             }
 
             type = group->IsLeader(sender->GetGUID()) ? CHAT_MSG_PARTY_LEADER : CHAT_MSG_PARTY;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 #ifdef ELUNA
@@ -426,6 +438,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             {
                 if (Guild* guild = sGuildMgr->GetGuildById(GetPlayer()->GetGuildId()))
                 {
+                    if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, guild))
+                        return ChatMessageResult::BlockedByScript;
+
                     sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, guild);
 
 #ifdef ELUNA
@@ -446,6 +461,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             {
                 if (Guild* guild = sGuildMgr->GetGuildById(GetPlayer()->GetGuildId()))
                 {
+                    if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, guild))
+                        return ChatMessageResult::BlockedByScript;
+
                     sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, guild);
 
 #ifdef ELUNA
@@ -468,6 +486,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
 
             if (group->IsLeader(GetPlayer()->GetGUID()))
                 type = CHAT_MSG_RAID_LEADER;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -496,6 +517,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             }
             else if (!sWorld->getBoolConfig(CONFIG_CHAT_PARTY_RAID_WARNINGS))
                 return ChatMessageResult::RaidWarningInPartyDisabled;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -532,6 +556,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                     if (chatChannel->GetFlags().HasFlag(ChatChannelFlags::ReadOnly))
                         return ChatMessageResult::ChannelIsReadOnly;
 
+                if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg, chn))
+                    return ChatMessageResult::BlockedByScript;
+
                 sScriptMgr->OnPlayerChat(sender, type, lang, msg, chn);
 #ifdef ELUNA
                 if (Eluna* e = sWorld->GetEluna())
@@ -550,6 +577,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
 
             if (group->IsLeader(GetPlayer()->GetGUID()))
                 type = CHAT_MSG_INSTANCE_CHAT_LEADER;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -896,6 +926,8 @@ void WorldSession::HandleTextEmoteOpcode(WorldPackets::Chat::CTextEmote& packet)
         return;
 
     Emote emote = static_cast<Emote>(em->EmoteID);
+
+    sScriptMgr->OnPlayerEmote(_player, uint32(emote));
 
     switch (emote)
     {
