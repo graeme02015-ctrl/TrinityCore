@@ -29,6 +29,7 @@
 #include "Player.h"
 #include "SharedDefines.h"
 #include "SpellAuraDefines.h"
+#include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
@@ -1018,6 +1019,15 @@ namespace ForeverSingleButton
         constexpr uint32 ArcaneBlast         = 1239700;  // as given by Teddy; 400574 (the Arcane Fire button's) is tried as well
         constexpr uint32 ArcaneBlastOther    = 400574;
         constexpr uint32 ArcaneBlastBuff     = 400586;
+        // Arcane rework 2026-12-02 (IDs checked in the server DB2 extract): all ranks, highest first
+        constexpr std::array<uint32, 4> ArcaneWrathRanks = { 1326082, 1326081, 1326080, 1326079 };            // 6 s cooldown
+        constexpr std::array<uint32, 5> ArcaneBlastRanks = { 1239700, 1239699, 1239697, 1239696, 400574 };
+        // Arcane Blast stack buff on the caster: 400573, applied by the core script classic_spell_mage_arcane_blast (4 stacks, 18 s).
+        // 400586 / 1300176 / 1300177 are kept in case another source gives them; 401729 is the rune passive, not a stack
+        constexpr std::array<uint32, 4> ArcaneBlastStackBuffs = { 400573, 400586, 1300176, 1300177 };
+        constexpr uint32 SpellfrostBolt      = 412532;   // the rune spell; 415734 is the rune passive
+        constexpr uint32 WaistRuneAbility    = 415449;   // "Waist Rune Ability": the known spell the engraved belt rune turns into 412532
+        constexpr uint32 ArcaneBlastStacksArcane = 2;    // Arcane list: Arcane Blast until 2 stacks
         constexpr uint32 IceBarrier          = 11426;
         constexpr uint32 ConeOfCold          = 120;
         constexpr uint32 Frostbolt           = 116;
@@ -1071,6 +1081,32 @@ namespace ForeverSingleButton
         return 0;
     }
 
+    // The highest known rank of a mage spell from a highest-first list, when usable now (0 when the highest known rank is not)
+    template <size_t N>
+    inline uint32 MagePickRank(Player* caster, std::array<uint32, N> const& ranks)
+    {
+        for (uint32 id : ranks)
+            if (caster->HasActiveSpell(id))
+                return Usable(caster, id) ? id : 0;
+        return 0;
+    }
+
+    // A rune spell (Season of Discovery engraving): the player does not know the rune spell itself, only the slot's placeholder spell
+    // ("Waist Rune Ability" etc.), which the rune passive's override aura turns into the rune spell. The cast request checks the
+    // known spell BEFORE it applies the override, so the placeholder is what must be cast. Returns the rune spell when known
+    // outright, else the placeholder when it is known and currently overridden into the rune spell; 0 when not usable now.
+    inline uint32 MageRuneSpell(Player* caster, uint32 placeholder, uint32 runeSpell)
+    {
+        if (caster->HasActiveSpell(runeSpell))
+            return Usable(caster, runeSpell) ? runeSpell : 0;
+        if (!caster->HasActiveSpell(placeholder))
+            return 0;
+        for (AuraEffect const* effect : caster->GetAuraEffectsByType(SPELL_AURA_OVERRIDE_ACTIONBAR_SPELLS))
+            if (uint32(effect->GetMiscValue()) == placeholder && uint32(effect->GetAmountAsInt()) == runeSpell)
+                return Usable(caster, runeSpell) ? placeholder : 0;
+        return 0;
+    }
+
     // Flamestrike for 3 or more targets: when the caster's own fire is not on the ground (or on the target) already
     inline uint32 MageFlamestrike(Player* caster, Unit const* target)
     {
@@ -1109,19 +1145,21 @@ namespace ForeverSingleButton
             if (uint32 const spellId = MagePick(caster, MageSpec::ArcaneMissiles))
                 return spellId;
 
-        // Arcane Wrath
-        if (uint32 const spellId = MagePick(caster, MageSpec::ArcaneWrath))
+        // Arcane Wrath: whenever it is off cooldown
+        if (uint32 const spellId = MagePickRank(caster, MageSpec::ArcaneWrathRanks))
             return spellId;
 
-        // Arcane Blast: until the caster holds 4 stacks of Arcane Blast
-        if (caster->GetAuraCount(MageSpec::ArcaneBlastBuff) < MageSpec::ArcaneBlastStacks)
-            if (uint32 const spellId = MagePick(caster, MageSpec::ArcaneBlast, MageSpec::ArcaneBlastOther))
+        // Arcane Blast: until the caster holds 2 stacks of the Arcane Blast buff
+        if (RealAuraStacks(caster, MageSpec::ArcaneBlastStackBuffs) < MageSpec::ArcaneBlastStacksArcane)
+            if (uint32 const spellId = MagePickRank(caster, MageSpec::ArcaneBlastRanks))
                 return spellId;
 
-        // Arcane Missiles (Arcane Blast when the missiles cannot be cast)
-        if (uint32 const spellId = MagePick(caster, MageSpec::ArcaneMissiles))
+        // Spellfrost Bolt otherwise (Arcane Blast when the Spellfrost Bolt rune is not engraved)
+        if (uint32 const spellId = MageRuneSpell(caster, MageSpec::WaistRuneAbility, MageSpec::SpellfrostBolt))
             return spellId;
-        return MagePick(caster, MageSpec::ArcaneBlast, MageSpec::ArcaneBlastOther);
+        if (!caster->HasActiveSpell(MageSpec::SpellfrostBolt) && !caster->HasAura(415734u))
+            return MagePickRank(caster, MageSpec::ArcaneBlastRanks);
+        return 0;
     }
 
     inline uint32 PickFrostMage(Player* caster, Unit const* target)
@@ -1137,13 +1175,13 @@ namespace ForeverSingleButton
             if (uint32 const spellId = MagePick(caster, MageSpec::ConeOfCold))
                 return spellId;
 
-        // Fingers of Frost: Frostbolt first, then Ice Lance on the last charge (Frostbolt again while Ice Lance is on cooldown)
+        // Fingers of Frost: Spellfrost Bolt first, then Ice Lance on the last charge (Spellfrost Bolt again while Ice Lance is on cooldown)
         if (uint32 const charges = RealAuraStacks(caster, MageSpec::FingersOfFrost))
         {
             if (charges == 1)
                 if (uint32 const spellId = MagePick(caster, MageSpec::IceLance))
                     return spellId;
-            if (uint32 const spellId = MagePick(caster, MageSpec::Frostbolt))
+            if (uint32 const spellId = MagePick(caster, MageSpec::SpellfrostBolt, MageSpec::Frostbolt))
                 return spellId;
         }
 
@@ -1152,7 +1190,8 @@ namespace ForeverSingleButton
             if (uint32 const spellId = MagePick(caster, MageSpec::Blizzard))
                 return spellId;
 
-        return MagePick(caster, MageSpec::Frostbolt);
+        // Spellfrost Bolt (2026-12-03, Teddy: learned at level 1; Frostbolt only if Spellfrost Bolt is not known)
+        return MagePick(caster, MageSpec::SpellfrostBolt, MageSpec::Frostbolt);
     }
 
     inline uint32 PickFireMage(Player* caster, Unit const* target)
@@ -1270,10 +1309,10 @@ namespace ForeverSingleButton
     {
         constexpr uint32 EclipseBuff    = 408255;
         constexpr uint32 EclipsePassive = 408248;
-        constexpr uint32 Starfire       = 25298;
-        constexpr uint32 InsectSwarm    = 24977;
-        constexpr uint32 Moonfire       = 9835;
-        constexpr uint32 Wrath          = 9912;
+        constexpr uint32 Starfire       = 2912;
+        constexpr uint32 InsectSwarm    = 5570;
+        constexpr uint32 Moonfire       = 8921;
+        constexpr uint32 Wrath          = 5176;
         constexpr uint32 MoonkinForm    = 24858;
         constexpr uint32 Hurricane      = 16914;
         constexpr uint32 HurricaneTargets = 3;   // 3 or more enemies around the target: Hurricane at the target's spot
@@ -1565,10 +1604,16 @@ namespace ForeverSingleButton
     // points, else the Retribution list (also the default with no points spent, and for Holy).
     //
     // Retribution: Seal of the Crusader while the target lacks Judgement of the Crusader; Seal of Righteousness at 3 stacks of Echo
-    // of Command; Seal of Command when not on the caster; Judgement; Hammer of Wrath (target below 20% health); Holy Strike;
-    // Consecration.
-    // Protection: Seal of the Crusader while the target lacks Judgement of the Crusader; Seal of Fury when not on the caster; Holy
-    // Shield when not on the caster; Judgement; Hammer of Wrath (target below 20% health); Holy Shock; Holy Strike; Consecration.
+    // of Command; Seal of Command when not on the caster; Judgement; Hammer of Wrath (target below 20% health); Holy Strike /
+    // Consecration / Divine Storm / Holy Wrath.
+    // Protection: Seal of Fury when not on the caster; Holy Shield when not on the caster; Judgement; Hammer of Wrath (target below
+    // 20% health); Holy Shock; Holy Strike / Consecration / Swift Judgement / Divine Storm / Holy Wrath.
+    // 2026-12-01 (Teddy): Seal of the Crusader left the Protection list (it only keeps Seal of Fury up); Swift Judgement (1310994,
+    // range 10 yards, Teddy changed its cooldown) joined the last row after Consecration.
+    // 2026-11-30 (Teddy): Divine Storm (407778, target within 8 yards) and Holy Wrath (2812, target within 20 yards) share the last
+    // row with Holy Strike and Consecration, tried in that order. Both are self-centred area spells (range Self; Divine Storm radius
+    // 8, 10 s cooldown; Holy Wrath radius 20, 60 s cooldown). Holy Wrath hits every creature type on Forever (Teddy changed it from
+    // Undead/Demon only), so no creature type check; rank 2 (10318) is used when known (no rank chain in data).
     //
     // A seal that was put up to be judged is kept until Judgement has used it (my addition, the list alone would swap it away again
     // on the next press): with Seal of the Crusader up and the target still without its judgement, and (Retribution) with Seal of
@@ -1588,6 +1633,12 @@ namespace ForeverSingleButton
         constexpr uint32 HammerOfWrath        = 24275;
         constexpr uint32 HolyStrike           = 679;
         constexpr uint32 Consecration         = 26573;
+        constexpr uint32 DivineStorm          = 407778;
+        constexpr uint32 SwiftJudgement       = 1310994;   // "Swift Justice" to Teddy; Protection list only
+        constexpr float SwiftJudgementReach   = 10.0f;     // its range (SpellRange 7, 10 yards)
+        constexpr std::array<uint32, 2> HolyWrath = { 10318, 2812 };   // highest rank first
+        constexpr float DivineStormReach      = 8.0f;
+        constexpr float HolyWrathReach        = 20.0f;
         constexpr uint32 HolyShield           = 20928;
         constexpr uint32 HolyShock            = 20930;
         constexpr uint32 EchoStacks           = 3;
@@ -1624,15 +1675,17 @@ namespace ForeverSingleButton
         // true once a seal is up that waits for Judgement: no other seal is cast over it
         bool keepSeal = false;
 
-        // Seal of the Crusader: while the target lacks Judgement of the Crusader. Once the seal is up, Judgement puts it there.
-        if (uint32 const seal = active(Paladin::SealOfTheCrusader))
-            if (NeedsJudgementOfTheCrusader(caster, target))
-            {
-                if (caster->HasAura(seal))
-                    keepSeal = true;
-                else if (Usable(caster, seal))
-                    return seal;
-            }
+        // Seal of the Crusader (Retribution only since 2026-12-01): while the target lacks Judgement of the Crusader. Once the seal
+        // is up, Judgement puts it there.
+        if (!protection)
+            if (uint32 const seal = active(Paladin::SealOfTheCrusader))
+                if (NeedsJudgementOfTheCrusader(caster, target))
+                {
+                    if (caster->HasAura(seal))
+                        keepSeal = true;
+                    else if (Usable(caster, seal))
+                        return seal;
+                }
 
         if (protection)
         {
@@ -1680,11 +1733,28 @@ namespace ForeverSingleButton
             if (uint32 const spellId = pick(Paladin::HolyShock))
                 return spellId;
 
-        // Holy Strike, Consecration: with the target in melee reach
+        // Last row, same priority: Holy Strike, Consecration (target in melee reach), Divine Storm (within 8 yards),
+        // Holy Wrath (within 20 yards)
         if (caster->IsWithinMeleeRange(target))
             for (uint32 firstRank : { Paladin::HolyStrike, Paladin::Consecration })
                 if (uint32 const spellId = pick(firstRank))
                     return spellId;
+
+        float const distance = caster->GetDistance(target);
+
+        // Swift Judgement (Protection list only): target within 10 yards
+        if (protection && distance <= Paladin::SwiftJudgementReach)
+            if (uint32 const spellId = pick(Paladin::SwiftJudgement))
+                return spellId;
+
+        if (distance <= Paladin::DivineStormReach)
+            if (uint32 const spellId = pick(Paladin::DivineStorm))
+                return spellId;
+
+        if (distance <= Paladin::HolyWrathReach)
+            for (uint32 rank : Paladin::HolyWrath)
+                if (uint32 const spellId = active(rank))   // the highest known rank decides
+                    return Usable(caster, spellId) ? spellId : 0;
 
         return 0;
     }
@@ -1902,10 +1972,10 @@ namespace ForeverSingleButton
                 }
             case CLASS_MAGE:
                 // The Arcane Fire button keeps its own list. The universal button and the .sba command go by talents: Arcane (first
-                // tab), Fire (second tab, also the default with no points spent), Frost (third tab).
+                // tab), Fire (second tab), Frost (third tab, also the default with no points spent; Teddy 2026-12-03).
                 if (buttonId == MageSpellId)
                     return PickMage(caster, target);
-                switch (DominantTalentTab(caster, 1))
+                switch (DominantTalentTab(caster, 2))
                 {
                     case 0: return PickArcaneMage(caster, target);
                     case 2: return PickFrostMage(caster, target);

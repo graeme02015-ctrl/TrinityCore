@@ -2052,6 +2052,23 @@ void AuraEffect::HandleAuraModShapeshift(AuraApplication const* aurApp, uint8 mo
         if (!target->HasAuraType(SPELL_AURA_MOD_SHAPESHIFT))
         {
             target->SetShapeshiftForm(FORM_NONE);
+
+            // Forever: Stealth broken by an attack or ability also puts the player in combat in the same server tick. The client got
+            // ShapeshiftForm = 0 and the combat flag in one update and kept the stealth action bar up until the bar page was changed by
+            // hand (manual cancel, NPC talk and non-combat casts were fine). Send the form change to the player on its own first.
+            if (form == FORM_STEALTH)
+            {
+                if (Player* stealthPlayer = target->ToPlayer())
+                {
+                    if (stealthPlayer->IsInWorld())
+                    {
+                        Player::ValuesUpdateForPlayerWithMaskSender formUpdate(stealthPlayer);
+                        formUpdate.UnitMask.MarkChanged(&UF::UnitData::ShapeshiftForm);
+                        formUpdate(stealthPlayer);
+                    }
+                }
+            }
+
             if (target->GetClass() == CLASS_DRUID)
             {
                 // Remove movement impairing effects also when shifting out
