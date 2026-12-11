@@ -447,6 +447,11 @@ namespace ForeverSingleButton
         if (uint32 const spellId = WarlockPick(caster, WarlockSpec::Corruption))
             if (NeedsAuraOrRefresh(caster, target, spellId, WarlockSpec::RefreshMs))
                 return spellId;
+		        if (uint32 const spellId = WarlockPick(caster, WarlockSpec::Corruption))
+        if (uint32 const spellId = WarlockPick(caster, WarlockSpec::Immolate))
+            if (NeedsAuraOrRefresh(caster, target, spellId, WarlockSpec::RefreshMs))
+                return spellId;
+		        if (uint32 const spellId = WarlockPick(caster, WarlockSpec::Immolate))
 
         // Bane of Agony and Corruption on the other enemies near the target
         if (uint32 const spellId = WarlockSpread(caster, target, std::array<uint32, 2>{ WarlockSpec::BaneOfAgony, WarlockSpec::Corruption }))
@@ -1634,6 +1639,11 @@ namespace ForeverSingleButton
         constexpr uint32 HolyStrike           = 679;
         constexpr uint32 Consecration         = 26573;
         constexpr uint32 DivineStorm          = 407778;
+        constexpr uint32 HammerOfTheRighteous = 407632;   // Retribution, 2+ enemies (target 6 + chain, 8 yard count)
+        constexpr std::array<uint32, 2> RetConsecration = { 20116, 26573 };   // highest rank first (Teddy gave 20116)
+        constexpr int32 DivineStormHolyPower  = 3;         // Retribution spends at 3 Holy Power
+        constexpr float HammerOfTheRighteousRadius = 8.0f;
+        constexpr uint32 HammerOfTheRighteousTargets = 2;
         constexpr uint32 SwiftJudgement       = 1310994;   // "Swift Justice" to Teddy; Protection list only
         constexpr float SwiftJudgementReach   = 10.0f;     // its range (SpellRange 7, 10 yards)
         constexpr std::array<uint32, 2> HolyWrath = { 10318, 2812 };   // highest rank first
@@ -1657,8 +1667,103 @@ namespace ForeverSingleButton
         return spellInfo && !target->IsImmunedToSpell(spellInfo, 0xFFFFFFFFu, caster) && !target->IsImmunedToDamage(caster, spellInfo);
     }
 
+    // Retribution (2026-12-09, Teddy's list, with Holy Power from hotfixes power_type 10 / chr_classes_x_power_types 267):
+    //  Seals: Seal of Command is kept up while Echo of Command builds. At 3 stacks of Echo of Command, once Judgement is ready,
+    //  Seal of the Crusader goes up and is judged; then Seal of Command comes back. Seal of the Crusader also goes up whenever the
+    //  target lacks Judgement of the Crusader. A Crusader seal waiting for Judgement is never replaced (no flip-flop while Judgement
+    //  is on cooldown).
+    //  Then: Divine Storm at 3+ Holy Power (target within 8 yards) > Holy Wrath (20 yards) > Consecration (melee reach) > Judgement >
+    //  Hammer of the Righteous with 2+ enemies within 8 yards of the target, else Holy Strike (melee reach).
+    //  Hammer of Wrath and Seal of Righteousness are no longer in this list (Teddy's list leaves them out).
+    inline uint32 PickRetPaladin(Player* caster, Unit const* target)
+    {
+        auto active = [caster](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = caster->ResolveSupersededRank(firstRank);
+            return caster->HasActiveSpell(spellId) ? spellId : 0;
+        };
+        auto pick = [&](uint32 firstRank) -> uint32
+        {
+            uint32 const spellId = active(firstRank);
+            return spellId && Usable(caster, spellId) ? spellId : 0;
+        };
+
+        uint32 const judgement = pick(Paladin::Judgement);   // known and ready now
+        uint32 const crusader  = active(Paladin::SealOfTheCrusader);
+        bool const needsCrusaderJudgement = crusader && NeedsJudgementOfTheCrusader(caster, target);
+        bool const echoFull = caster->GetAuraCount(Paladin::EchoOfCommand) >= Paladin::EchoStacks;
+
+        // Seal of the Crusader: to put Judgement of the Crusader on the target, or to judge at 3 Echo of Command stacks
+        bool keepSeal = false;
+        if (crusader && (needsCrusaderJudgement || echoFull))
+        {
+            if (caster->HasAura(crusader))
+            {
+                keepSeal = true;            // waits for Judgement
+                if (judgement)
+                    return judgement;
+            }
+            else if ((needsCrusaderJudgement || judgement) && Usable(caster, crusader))
+                return crusader;
+        }
+
+        // Seal of Command: whenever no Crusader seal is waiting
+        if (!keepSeal)
+            if (uint32 const spellId = pick(Paladin::SealOfCommand))
+                if (!caster->HasAura(spellId))
+                    return spellId;
+
+        float const distance = caster->GetDistance(target);
+        bool const melee = caster->IsWithinMeleeRange(target);
+
+        // Divine Storm: 3+ Holy Power, target within 8 yards
+        if (distance <= Paladin::DivineStormReach && caster->GetPower(POWER_HOLY_POWER) >= Paladin::DivineStormHolyPower)
+            if (uint32 const spellId = pick(Paladin::DivineStorm))
+                return spellId;
+
+        // Holy Wrath: target within 20 yards (highest known rank)
+        if (distance <= Paladin::HolyWrathReach)
+            for (uint32 rank : Paladin::HolyWrath)
+                if (uint32 const spellId = active(rank))
+                {
+                    if (Usable(caster, spellId))
+                        return spellId;
+                    break;
+                }
+
+        // Consecration: target in melee reach (highest known rank)
+        if (melee)
+            for (uint32 rank : Paladin::RetConsecration)
+                if (uint32 const spellId = active(rank))
+                {
+                    if (Usable(caster, spellId))
+                        return spellId;
+                    break;
+                }
+
+        // Judgement (judges Seal of Command between Crusader judgements)
+        if (judgement)
+            return judgement;
+
+        // Hammer of the Righteous with 2+ enemies around the target, else Holy Strike
+        if (melee)
+        {
+            if (CountEnemies(caster, target, Paladin::HammerOfTheRighteousRadius) >= Paladin::HammerOfTheRighteousTargets)
+                if (uint32 const spellId = pick(Paladin::HammerOfTheRighteous))
+                    return spellId;
+
+            if (uint32 const spellId = pick(Paladin::HolyStrike))
+                return spellId;
+        }
+
+        return 0;
+    }
+
     inline uint32 PickPaladin(Player* caster, Unit const* target, bool protection)
     {
+        if (!protection)
+            return PickRetPaladin(caster, target);   // 2026-12-09 list; the Ret branches below are no longer reached
+
         // The active rank when the spell is known, usable or not
         auto active = [caster](uint32 firstRank) -> uint32
         {
@@ -1902,13 +2007,6 @@ namespace ForeverSingleButton
                 return spellId;
             }
 
-        bool const aoe = CountEnemies(caster, target, Shaman::AoeRadius) >= Shaman::AoeTargets;
-
-        // 5. Area: Fire Nova first
-        if (aoe && fireUp)
-            if (uint32 const spellId = pick(Shaman::FireNova))
-                return spellId;
-
         // 6. Lightning Bolt at full Maelstrom, then whichever element strike is off cooldown
         if (caster->GetAuraCount(Shaman::MaelstromWeapon) >= Shaman::MaelstromStacks)
             if (uint32 const spellId = pick(Shaman::LightningBolt))
@@ -1918,10 +2016,6 @@ namespace ForeverSingleButton
             for (uint32 firstRank : { Shaman::Stormstrike, Shaman::LavaLash, Shaman::FrostStrike, Shaman::RockSlide })
                 if (uint32 const spellId = pick(firstRank))
                     return spellId;
-
-        if (fireUp)
-            if (uint32 const spellId = pick(Shaman::FireNova))
-                return spellId;
 
         return 0;
     }
