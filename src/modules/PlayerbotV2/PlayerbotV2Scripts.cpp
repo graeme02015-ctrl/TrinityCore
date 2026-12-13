@@ -33,6 +33,7 @@
 #include "Bot/BotSnapshotBuilder.h"
 #include "Bot/Raid/RaidIncoming.h"
 #include "Bot/Raid/RaidManaLedger.h"
+#include "Fleet/BotPopulationManager.h"   // NoteCompanionLoot
 #include "WorldSession.h"
 #include <algorithm>
 #include <atomic>
@@ -415,6 +416,8 @@ public:
     void OnLootItem(Player* player, Item* item) override
     {
         Module::instance().OnItemLooted(player, item->GetEntry());
+        // A companion's own loot is never swapped by the live gear re-roll (`.bot regear`).
+        ::Playerbot::V2::Fleet::BotPopulationManager::NoteCompanionLoot(player, item);
     }
 
     // A real player (or the group they lead) joined a battleground queue: bots fill the free slots.
@@ -549,6 +552,10 @@ public:
     }
 
     // Before the member is taken out: an owner who removes a companion (or a companion that leaves) lets it go.
+    void OnDisband(Group* group) override
+    {
+        Module::instance().OnGroupDisband(group);
+    }
     void OnRemoveMember(Group* group, ObjectGuid guid, RemoveMethod method, ObjectGuid kicker, char const* /*reason*/) override
     {
         Module::instance().OnGroupMemberRemoved(group, guid, uint8(method), kicker);
