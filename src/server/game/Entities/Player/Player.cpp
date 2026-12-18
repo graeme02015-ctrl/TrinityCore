@@ -18,6 +18,7 @@
 #include "Player.h"
 #include "ClassicWeaponImbue.h"
 #include "ForeverComboPoints.h"
+#include "ForeverWorldScaling.h"
 #include "CombatEnchantProc.h"
 #include "DeathRecap.h"
 #include "AreaTrigger.h"
@@ -16151,10 +16152,15 @@ int32 Player::GetQuestLevel(Quest const* quest) const
         return 0;
 
     // Classic 1.60: quests have a fixed level (quest_template_classic_level, official beta sniffs); most of them have no ContentTuning
-    if (quest->GetClassicQuestLevel() > 0)
-        return quest->GetClassicQuestLevel();
+    int32 level = quest->GetClassicQuestLevel() > 0 ? quest->GetClassicQuestLevel() : GetQuestLevel(quest->GetContentTuningId());
 
-    return GetQuestLevel(quest->GetContentTuningId());
+    // Forever world scaling: in a scaled zone the quest's own level is the floor and the player's level (up to the zone's max)
+    // is the quest level, for XP, money and the grey (trivial) check
+    if (level > 0)
+        if (ForeverWorldScalingArea const* scaling = ForeverWorldScaling::FindForQuest(quest))
+            level = std::max<int32>(level, std::min<int32>(GetLevel(), scaling->MaxLevel));
+
+    return level;
 }
 
 int32 Player::GetQuestLevel(uint32 contentTuningId) const
@@ -17329,7 +17335,8 @@ bool Player::SatisfyQuestMinLevel(Quest const* qInfo, bool msg) const
 
 bool Player::SatisfyQuestMaxLevel(Quest const* qInfo, bool msg) const
 {
-    if (qInfo->GetMaxLevel() > 0 && GetLevel() > qInfo->GetMaxLevel())
+    // Forever world scaling: a scaled quest has no max level
+    if (qInfo->GetMaxLevel() > 0 && GetLevel() > qInfo->GetMaxLevel() && !ForeverWorldScaling::FindForQuest(qInfo))
     {
         if (msg)
         {

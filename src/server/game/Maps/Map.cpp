@@ -159,12 +159,14 @@ i_gridExpiry(expiry), m_terrain(sTerrainMgr.LoadTerrain(id)), m_forceEnabledNavM
 i_scriptLock(false), _respawnTimes(std::make_unique<RespawnListContainer>()), _respawnCheckTimer(0), _vignetteUpdateTimer(5200, 5200)
 {
 #ifdef ELUNA
+    // Forever (2026-12-15): every map gets its own Lua state, dungeons, raids and battlegrounds too.
+    // The port had 'if (!Instanceable())' here, copied from 3.3.5 Eluna where it only skipped the
+    // MapInstanced parent container; retail has no parent map, so it switched Lua off in every instance.
     if (sElunaConfig->IsElunaEnabled() && sElunaConfig->ShouldMapLoadEluna(id))
-        if (!Instanceable())
-        {
-            _elunaInfo = { ElunaInfoKey::MakeKey(GetId(), GetInstanceId()) };
-            sElunaMgr->Create(this, _elunaInfo);
-        }
+    {
+        _elunaInfo = { ElunaInfoKey::MakeKey(GetId(), GetInstanceId()) };
+        sElunaMgr->Create(this, _elunaInfo);
+    }
 #endif
 
     //lets initialize visibility distance for map

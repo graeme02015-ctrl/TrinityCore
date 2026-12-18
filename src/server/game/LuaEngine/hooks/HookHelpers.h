@@ -256,28 +256,33 @@ int Eluna::CallAllFunctionsInt(BindingMap<K1>* bindings1, BindingMap<K2>* bindin
 template<typename K1, typename K2, typename T>
 void Eluna::CallAllFunctionsTable(BindingMap<K1>* bindings1, BindingMap<K2>* bindings2, const K1& key1, const K2& key2, std::list<T*>& list)
 {
-    const int number_of_arguments = this->push_counter;
-    int number_of_functions = SetupStack(bindings1, bindings2, key1, key2, number_of_arguments);
-    // Stack: event_id, [arguments], [functions]
-
-    // Build table from list at a known stack position
+    // Forever fix 2026-12-15: the table used to be pushed AFTER SetupStack, i.e. above the
+    // functions, so CallOneFunction mistook it for a handler and ExecuteCall hit
+    // ASSERT(false) (LuaEngine.cpp "registered value is ... not a function") = server crash
+    // on every SPELL_EVENT_ON_OBJECT_AREA_TARGET. Now the table is pushed as the last hook
+    // argument BEFORE SetupStack, so it sits with the other arguments.
     lua_newtable(L);
-    int tableIndex = lua_gettop(L);
     int i = 1;
     for (T* entry : list)
     {
         Push(entry);
-        lua_rawseti(L, tableIndex, i++);
+        lua_rawseti(L, -2, i++);
     }
+    ++this->push_counter; // the table counts as one more argument
+    const int number_of_arguments = this->push_counter;
+
+    int number_of_functions = SetupStack(bindings1, bindings2, key1, key2, number_of_arguments);
+    // Stack: event_id, [arguments], table, [functions]
+    const int tableIndex = lua_gettop(L) - number_of_functions;
 
     while (number_of_functions > 0)
     {
-        lua_pushvalue(L, tableIndex);
-        CallOneFunction(number_of_functions, number_of_arguments + 1, 0);
+        CallOneFunction(number_of_functions, number_of_arguments, 0);
         --number_of_functions;
     }
+    // Stack: event_id, [arguments], table
 
-    // Read modified table back into list
+    // Read the (possibly modified) table back into the list
     list.clear();
     lua_pushnil(L);
     while (lua_next(L, tableIndex) != 0)
@@ -287,8 +292,7 @@ void Eluna::CallAllFunctionsTable(BindingMap<K1>* bindings1, BindingMap<K2>* bin
         lua_pop(L, 1);
     }
 
-    lua_pop(L, 1); // pop table
-    CleanUpStack(number_of_arguments);
+    CleanUpStack(number_of_arguments); // pops event_id, arguments and the table
 }
 
 #endif // _HOOK_HELPERS_H

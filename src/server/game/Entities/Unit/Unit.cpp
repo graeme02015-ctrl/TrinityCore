@@ -890,7 +890,14 @@ TC_GAME_API std::atomic<uint64> g_classicRageHitGained(0);
     uint32 damageDone = damage;
     uint32 damageTaken = damage;
     if (attacker)
-        damageTaken = damage / victim->GetHealthMultiplierForTarget(attacker);
+    {
+        // Forever world scaling: keep the fraction of a scaled hit (Creature::TakeWorldScaledDamage)
+        Creature* scaledVictim = victim->ToCreature();
+        if (scaledVictim && scaledVictim->GetWorldScalingOwnLevel())
+            damageTaken = scaledVictim->TakeWorldScaledDamage(damage, victim->GetHealthMultiplierForTarget(attacker));
+        else
+            damageTaken = damage / victim->GetHealthMultiplierForTarget(attacker);
+    }
 
     // call script hooks
     {

@@ -19,6 +19,7 @@
 #include "ConditionMgr.h"
 #include "DB2Stores.h"
 #include "Field.h"
+#include "ForeverWorldScaling.h"
 #include "GameTables.h"
 #include "Log.h"
 #include "ObjectMgr.h"
@@ -474,7 +475,23 @@ uint32 Quest::XPValue(Player const* player, uint32 contentTuningId, uint32 xpDif
 uint32 Quest::MoneyValue(Player const* player) const
 {
     if (_hasClassicMoney)                               // Classic 1.60: vanilla fixed amount (a cost is taken separately)
-        return uint32(std::max(_classicMoney, 0));
+    {
+        uint32 money = uint32(std::max(_classicMoney, 0));
+        // Forever world scaling: a scaled quest pays its vanilla money grown as its XP grows from its own level to the level
+        // it has for this player (QuestXP of the same difficulty at both levels)
+        if (money && player && _rewardXPDifficulty < 10 && GetClassicQuestLevel() > 0 && ForeverWorldScaling::FindForQuest(this))
+        {
+            int32 const scaledLevel = player->GetQuestLevel(this);
+            if (scaledLevel > GetClassicQuestLevel())
+            {
+                QuestXPEntry const* baseXp = sQuestXPStore.LookupEntry(GetClassicQuestLevel());
+                QuestXPEntry const* scaledXp = sQuestXPStore.LookupEntry(scaledLevel);
+                if (baseXp && scaledXp && baseXp->Difficulty[_rewardXPDifficulty] > 0)
+                    money = uint32(std::round(double(money) * scaledXp->Difficulty[_rewardXPDifficulty] / baseXp->Difficulty[_rewardXPDifficulty]));
+            }
+        }
+        return money;
+    }
 
     if (QuestMoneyRewardEntry const* money = sQuestMoneyRewardStore.LookupEntry(player->GetQuestLevel(this)))
         return money->Difficulty[GetRewMoneyDifficulty()] * GetMoneyMultiplier();

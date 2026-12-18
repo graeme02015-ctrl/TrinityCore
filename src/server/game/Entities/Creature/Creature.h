@@ -221,6 +221,14 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         float GetBaseArmorForLevel(uint8 level) const;
         float GetArmorMultiplierForTarget(WorldObject const* target) const override;
 
+        // Forever world scaling (ForeverWorldScaling.h): the creature's own level when it scales up to its area's max level
+        // for each player, 0 when it does not scale this way
+        uint8 GetWorldScalingOwnLevel() const { return m_worldScalingOwnLevel; }
+        void SetWorldScaling(uint8 ownLevel, uint8 maxLevel, int32 contentTuningId);
+        // damage taken from a player who sees this creature above its own level, with the fraction kept for the next hit so small
+        // hits and DoT ticks are not rounded away (damage / multiplier would be 0 for a 30 damage tick at x43)
+        uint32 TakeWorldScaledDamage(uint32 damage, float healthMultiplier);
+
         bool IsInEvadeMode() const { return HasUnitState(UNIT_STATE_EVADE); }
         bool IsEvadingAttacks() const { return IsInEvadeMode() || CanNotReachTarget(); }
 
@@ -555,6 +563,10 @@ class TC_GAME_API Creature : public Unit, public GridObject<Creature>, public Ma
         bool m_AlreadyCallAssistance;
         bool m_AlreadySearchedAssistance;
         bool m_cannotReachTarget;
+        uint8 m_worldScalingOwnLevel = 0;                   // Forever world scaling, see GetWorldScalingOwnLevel
+        double m_worldScalingDamageCarry = 0.0;             // Forever world scaling, see TakeWorldScaledDamage
+        float GetForeverWorldScalingClassicRatio(uint8 levelForTarget, int kind) const;
+        void ApplyForeverWorldScaling(uint8 ownLevel);
         uint32 m_cannotReachTimer;
 
         SpellSchoolMask m_meleeDamageSchoolMask;

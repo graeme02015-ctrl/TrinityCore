@@ -27,6 +27,7 @@
 #include "CreatureGroups.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
+#include "ForeverWorldScaling.h"
 #include "Formulas.h"
 #include "GameEventMgr.h"
 #include "GameTime.h"
@@ -1683,6 +1684,9 @@ void Creature::SelectLevel()
     ApplyLevelScaling();
     int32 levelWithDelta = m_unitData->ScalingLevelMax + m_unitData->ScalingLevelDelta;
     uint8 level = RoundToInterval<int32>(levelWithDelta, 1, STRONG_MAX_LEVEL);
+    // Forever world scaling: the creature keeps its own level (the floor); players above it see it at their level
+    if (m_worldScalingOwnLevel)
+        level = m_worldScalingOwnLevel;
     SetLevel(level);
 
     UpdateLevelDependantStats();
@@ -3306,6 +3310,13 @@ bool Creature::HasScalableLevels() const
 
 void Creature::ApplyLevelScaling()
 {
+    // Forever world scaling: start from the creature's normal level and range again (respawn, entry update)
+    if (m_worldScalingOwnLevel)
+    {
+        m_worldScalingOwnLevel = 0;
+        SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ContentTuningID), 0);
+    }
+
     // Classic 1.60.1.70009: vanilla creatures have a fixed level range instead of ContentTuning scaling; a spawn that Forever placed
     // elsewhere at another level has its own range
     std::pair<uint8, uint8> const* classicLevel = sObjectMgr->GetCreatureClassicSpawnLevel(GetSpawnId());
@@ -3317,6 +3328,7 @@ void Creature::ApplyLevelScaling()
         SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMin), level);
         SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMax), level);
         SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelDelta), 0);
+        ApplyForeverWorldScaling(level);
         return;
     }
 
@@ -3355,10 +3367,101 @@ void Creature::ApplyLevelScaling()
     }
 
     ApplyLevelScaling(contentTuningId, scalingLevelDelta);
+    int32 ownLevel = m_unitData->ScalingLevelMax + m_unitData->ScalingLevelDelta;
+    ApplyForeverWorldScaling(uint8(RoundToInterval<int32>(ownLevel, 1, STRONG_MAX_LEVEL)));
+}
+
+// Forever world scaling (ForeverWorldScaling.h): an open-world creature in a listed area keeps its own level as the floor and
+// scales up to the area's max level for each player (Creature::GetLevelForTarget clamps the player's level to the range)
+void Creature::ApplyForeverWorldScaling(uint8 ownLevel)
+{
+    Map* map = FindMap();
+    if (!map || map->Instanceable() || IsSummon() || IsPet() || IsTotem() || IsCritter() || IsCharmedOwnedByPlayerOrPlayer() || GetOwnerGUID().IsPlayer())
+        return;
+
+    uint32 zoneId = 0, areaId = 0;
+    map->GetZoneAndAreaId(GetPhaseShift(), zoneId, areaId, GetPosition());
+    ForeverWorldScalingArea const* area = ForeverWorldScaling::FindArea(areaId ? areaId : zoneId);
+    if (!area && zoneId && zoneId != areaId)
+        area = ForeverWorldScaling::FindArea(zoneId);
+    if (!area || ownLevel >= area->MaxLevel)
+        return;
+
+    SetWorldScaling(ownLevel, area->MaxLevel, area->ContentTuningId);
+}
+
+uint32 Creature::TakeWorldScaledDamage(uint32 damage, float healthMultiplier)
+{
+    if (healthMultiplier <= 0.0f)
+        return damage;
+
+    double const exact = double(damage) / double(healthMultiplier) + m_worldScalingDamageCarry;
+    uint32 const taken = uint32(exact);
+    m_worldScalingDamageCarry = exact - double(taken);
+    return taken;
+}
+
+void Creature::SetWorldScaling(uint8 ownLevel, uint8 maxLevel, int32 contentTuningId)
+{
+    m_worldScalingOwnLevel = ownLevel;
+    m_worldScalingDamageCarry = 0.0;
+    SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMin), ownLevel);
+    SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMax), std::max(ownLevel, maxLevel));
+    SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelDelta), 0);
+    SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ContentTuningID), contentTuningId);
+}
+
+// Forever world scaling for vanilla creatures (creature_classic_stats): their health, damage and armor come from the vanilla
+// class/level tables, so the per-player multipliers are the ratio of those tables at the level the player sees and at the
+// creature's own level (vanilla health kept; Teddy, 2026-12-14). kind: 0 health, 1 damage, 2 armor. Returns < 0 for a
+// creature without vanilla stats.
+float Creature::GetForeverWorldScalingClassicRatio(uint8 levelForTarget, int kind) const
+{
+    if (IsPet() || !sObjectMgr->GetCreatureClassicStats(GetEntry()))
+        return -1.0f;
+
+    uint8 const ownLevel = GetLevel();
+    if (levelForTarget <= ownLevel)
+        return 1.0f;
+
+    uint8 const unitClass = GetCreatureTemplate()->unit_class;
+    ClassicCreatureClassLevelStats const* own = sObjectMgr->GetCreatureClassicClassLevelStats(ownLevel, unitClass);
+    ClassicCreatureClassLevelStats const* scaled = sObjectMgr->GetCreatureClassicClassLevelStats(levelForTarget, unitClass);
+    if (!own || !scaled)
+        return 1.0f;
+
+    auto value = [kind](ClassicCreatureClassLevelStats const* stats, uint8 level) -> double
+    {
+        switch (kind)
+        {
+            case 0:
+            {
+                // same choice of curve as UpdateLevelDependantStats (world scaling never runs in raids)
+                double health = sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH) && stats->HealthForever ? stats->HealthForever : stats->Health;
+                uint32 const raiseFrom = sWorld->getIntConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAISE_FROM_LEVEL);
+                uint32 const raiseAt60 = sWorld->getIntConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAISE_AT_60_PCT);
+                if (raiseAt60 && level > raiseFrom && raiseFrom < 60)
+                    health *= 1.0 + double(raiseAt60) / 100.0 * double(std::min<uint32>(level, 60) - raiseFrom) / double(60 - raiseFrom);
+                return health;
+            }
+            case 1:
+                return stats->MeleeDamage > 0.0f ? stats->MeleeDamage : stats->RangedDamage;
+            default:
+                return stats->Armor;
+        }
+    };
+
+    double const ownValue = value(own, ownLevel);
+    double const scaledValue = value(scaled, levelForTarget);
+    if (ownValue <= 0.0 || scaledValue <= 0.0)
+        return 1.0f;
+
+    return float(scaledValue / ownValue);
 }
 
 void Creature::ApplyLevelScaling(int32 contentTuningId, int32 scalingLevelDelta)
 {
+    m_worldScalingOwnLevel = 0;
     if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(contentTuningId, {}))
     {
         SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMin), levels->MinLevel);
@@ -3384,6 +3487,17 @@ float Creature::GetHealthMultiplierForTarget(WorldObject const* target) const
 
     uint8 levelForTarget = GetLevelForTarget(target);
 
+    // Forever world scaling: vanilla creatures keep their vanilla health and scale it with the vanilla tables (a replacement
+    // nameplate/unit frame addon shows it right; Blizzard's default frame bounces); other creatures use ExpectedStat at the
+    // level the player sees over ExpectedStat at their own level
+    if (m_worldScalingOwnLevel)
+    {
+        if (float ratio = GetForeverWorldScalingClassicRatio(levelForTarget, 0); ratio > 0.0f)
+            return ratio;
+        if (uint64 ownHealth = GetMaxHealthByLevel(GetLevel()))
+            return double(GetMaxHealthByLevel(levelForTarget)) / double(ownHealth);
+    }
+
     return double(GetMaxHealthByLevel(levelForTarget)) / double(GetCreateHealth());
 }
 
@@ -3400,6 +3514,10 @@ float Creature::GetDamageMultiplierForTarget(WorldObject const* target) const
         return 1.0f;
 
     uint8 levelForTarget = GetLevelForTarget(target);
+
+    if (m_worldScalingOwnLevel)
+        if (float ratio = GetForeverWorldScalingClassicRatio(levelForTarget, 1); ratio > 0.0f)
+            return ratio;
 
     return GetBaseDamageForLevel(levelForTarget) / GetBaseDamageForLevel(GetLevel());
 }
@@ -3418,6 +3536,10 @@ float Creature::GetArmorMultiplierForTarget(WorldObject const* target) const
         return 1.0f;
 
     uint8 levelForTarget = GetLevelForTarget(target);
+
+    if (m_worldScalingOwnLevel)
+        if (float ratio = GetForeverWorldScalingClassicRatio(levelForTarget, 2); ratio > 0.0f)
+            return ratio;
 
     return GetBaseArmorForLevel(levelForTarget) / GetBaseArmorForLevel(GetLevel());
 }

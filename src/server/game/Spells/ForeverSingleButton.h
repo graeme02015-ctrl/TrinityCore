@@ -508,8 +508,22 @@ namespace ForeverSingleButton
 
     // Protection warrior. Rage is held x10 (Shield Slam 200 = 20 rage). Revenge and Shield Block need Defensive Stance (Rend and Thunder Clap
     // also work in Battle Stance), the button never changes stance: out of it they are skipped and the rest of the list runs.
-    // Order: Revenge, Heroic Strike (rage above 50), Demoralizing Shout, Rend (each when the target lacks the caster's own),
+    // Order: Battle Shout, Revenge, Heroic Strike (rage above 50), Demoralizing Shout, Rend (each when the target lacks the caster's own),
+    // Execute (target below 20% health; a Battle/Berserker Stance spell in classic, so Usable skips it in Defensive Stance),
     // Shield Block, Thunder Clap, Shield Slam.
+    namespace Prot
+    {
+        constexpr uint32 Revenge           = 6572;
+        constexpr uint32 HeroicStrike      = 78;
+        constexpr int32  HeroicStrikeRage  = 500;
+        constexpr uint32 DemoralizingShout = 1160;
+        constexpr uint32 Rend              = 772;
+        constexpr uint32 Execute           = 5308;
+        constexpr uint32 ShieldBlock       = 2565;
+        constexpr uint32 ThunderClap       = 6343;
+        constexpr uint32 ShieldSlam        = 23922;
+    }
+
     inline uint32 PickWarrior(Player* caster, Unit const* target)
     {
         auto active = [caster](uint32 firstRank) -> uint32
@@ -530,22 +544,27 @@ namespace ForeverSingleButton
             return spellId;
 
         // Revenge
-        if (uint32 const spellId = pick(6572u))
+        if (uint32 const spellId = pick(Prot::Revenge))
             return spellId;
 
         // Heroic Strike: above 50 rage, and none queued for the next swing already
-        if (rage > 500 && !caster->GetCurrentSpell(CURRENT_MELEE_SPELL))
-            if (uint32 const spellId = pick(78u))
+        if (rage > Prot::HeroicStrikeRage && !caster->GetCurrentSpell(CURRENT_MELEE_SPELL))
+            if (uint32 const spellId = pick(Prot::HeroicStrike))
                 return spellId;
 
         // Demoralizing Shout, Rend: when the target does not carry the caster's own
-        for (uint32 firstRank : { 1160u, 772u })
+        for (uint32 firstRank : { Prot::DemoralizingShout, Prot::Rend })
             if (uint32 const spellId = pick(firstRank))
                 if (NeedsAura(caster, target, spellId))
                     return spellId;
 
+        // Execute: target below 20% health
+        if (target->GetHealthPct() < 20.0f)
+            if (uint32 const spellId = pick(Prot::Execute))
+                return spellId;
+
         // Shield Block, Thunder Clap, Shield Slam
-        for (uint32 firstRank : { 2565u, 6343u, 23922u })
+        for (uint32 firstRank : { Prot::ShieldBlock, Prot::ThunderClap, Prot::ShieldSlam })
             if (uint32 const spellId = pick(firstRank))
                 return spellId;
 
@@ -1348,6 +1367,13 @@ namespace ForeverSingleButton
         constexpr uint32 Claw          = 1082;
         constexpr uint32 CatForm       = 768;
         constexpr float SpreadRadius   = 10.0f;
+        // 2026-12-15 (Teddy): AoE bleeds at 3+ enemies around the caster. Brutal Slash = Rake on all it hits,
+        // Shadow Slash = Rip on all it hits (finisher), both via lua_scripts BrutalSlashRake.lua / ShadowSlashRip.lua.
+        constexpr uint32 BrutalSlash    = 1500066;   // 8 yd around the caster
+        constexpr uint32 ShadowSlash    = 1500065;   // 10 yd around the caster
+        constexpr uint32 AoeTargets     = 3;
+        constexpr float BrutalSlashRadius = 8.0f;
+        constexpr float ShadowSlashRadius = 10.0f;
     }
 
     // Feral bear. Rage is held x10 (Maul above 350 = 35 rage). Frenzied Regeneration (caster below 30% health); Barkskin (caster below
@@ -1482,6 +1508,32 @@ namespace ForeverSingleButton
         if (energy < 50)
             if (uint32 const spellId = pick(Cat::ShiftingPower))
                 return spellId;
+
+        // 2026-12-15 (Teddy): 3 or more enemies around the caster -> the AoE bleeds take over from Rake/Rip.
+        // Brutal Slash while any enemy in its reach lacks the caster's Rake (or it is about to drop);
+        // Shadow Slash from 2 combo points while any enemy in its reach lacks the caster's Rip (or it is about to drop).
+        {
+            auto anyNeeds = [&](float radius, uint32 firstRank) -> bool
+            {
+                uint32 const auraId = caster->ResolveSupersededRank(firstRank);
+                std::vector<Unit*> const units = Enemies(caster, caster, radius);
+                if (units.size() < Cat::AoeTargets)
+                    return false;
+                for (Unit const* unit : units)
+                    if (NeedsAuraOrRefresh(caster, unit, auraId, DruidRefreshMs))
+                        return true;
+                return false;
+            };
+
+            if (uint32 const spellId = pick(Cat::BrutalSlash))
+                if (anyNeeds(Cat::BrutalSlashRadius, Cat::Rake))
+                    return spellId;
+
+            if (comboPoints >= 2)
+                if (uint32 const spellId = pick(Cat::ShadowSlash))
+                    if (anyNeeds(Cat::ShadowSlashRadius, Cat::Rip))
+                        return spellId;
+        }
 
         // Rake: when the target does not carry the caster's own, or it is about to drop
         if (uint32 const spellId = pick(Cat::Rake))

@@ -288,6 +288,10 @@ void TempSummon::InitStats(WorldObject* summoner, Milliseconds duration)
                 SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMin), level);
                 SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::ScalingLevelMax), level);
             }
+            // Forever world scaling: what a scaled creature summons scales the same way, from its own level up
+            if (Creature const* summonerCreature = unitSummoner->ToCreature())
+                if (summonerCreature->GetWorldScalingOwnLevel() && !summonerCreature->IsCharmedOwnedByPlayerOrPlayer())
+                    SetWorldScaling(level, uint8(summonerCreature->m_unitData->ScalingLevelMax), summonerCreature->m_unitData->ContentTuningID);
             SetLevel(level);
             if (!IsGuardian())
             {

@@ -218,6 +218,7 @@ void AddSC_classic_spell_scripts();
 void AddSC_classic_spell_forever_sba();
 void AddSC_classic_spell_forever_serpent_slash();
 void AddSC_classic_spell_forever_charged_shot();
+void AddSC_classic_spell_forever_charge_rush();
 void AddSC_classic_dbscript_spells();
 void AddSC_classic_talents_mage_shaman();
 void AddSC_classic_talents_warrior_rogue_hunter();
@@ -442,6 +443,7 @@ void AddClassicScripts()
     AddSC_classic_spell_forever_sba();
     AddSC_classic_spell_forever_serpent_slash();
 	AddSC_classic_spell_forever_charged_shot();
+    AddSC_classic_spell_forever_charge_rush();
     AddSC_classic_dbscript_spells();
     AddSC_classic_talents_mage_shaman();
     AddSC_classic_talents_warrior_rogue_hunter();

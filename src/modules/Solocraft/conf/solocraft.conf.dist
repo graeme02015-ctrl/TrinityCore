@@ -1,0 +1,76 @@
+[worldserver]
+
+###############################################################################
+# Solocraft module (port of AzerothCore mod-solocraft)
+#
+# Copied to worldserver.conf.d/ by the build. To change a value, put the line
+# in worldserver.conf.d\zz-9-local.conf (or rename this file to
+# solocraft.conf). Without any file the defaults below apply (module ON).
+#
+# How it works: inside a dungeon or raid every player (bots too) gets
+#     multiplier = instance size / players of the group inside the instance
+# (never below 1). Solo in a 5-man = x5 stats, 2 players = x2.5, a full
+# group = no change. The bonus is recalculated whenever someone enters,
+# leaves, joins or leaves the group, and removed outside instances.
+###############################################################################
+
+#   Solocraft.Enable              Enable the module. Default: 1
+Solocraft.Enable = 1
+
+#   Solocraft.Announce            Chat line on login and on each instance entry. Default: 1
+Solocraft.Announce = 1
+
+#   Solocraft.Stats.Mult          % of the extra multiplier given as primary stats
+#                                 (Str/Agi/Sta/Int/Spi). 100 = solo 5-man gets x5 stats,
+#                                 50 = x3. Default: 100
+Solocraft.Stats.Mult = 100
+
+#   Solocraft.Spellpower.Mult     Extra spell power = gear spell damage/healing x
+#                                 (multiplier - 1) x this. Mana users and druids only.
+#                                 0 = off. Default: 1.0
+Solocraft.Spellpower.Mult = 1.0
+
+#   Solocraft.Dungeon             Size of a dungeon when its map data gives none. Default: 5
+#   Solocraft.Raid                Size of a raid when its map data gives none. Default: 40
+#                                 (Normally the size comes from the instance's MapDifficulty,
+#                                 so SoD 10/20-man raids are right on their own.)
+Solocraft.Dungeon = 5
+Solocraft.Raid = 40
+
+#   Solocraft.MapSize             Per-map size overrides, "mapId:size" separated by commas.
+#                                 Example: "48:10,90:10" (treat Blackfathom and Gnomeregan as 10).
+#                                 Default: ""
+Solocraft.MapSize = ""
+
+#   Solocraft.Instance.Excluded   Map IDs never scaled, separated by commas. Default: ""
+Solocraft.Instance.Excluded = ""
+
+#   Solocraft.Max.Level.Diff      Players more than this many levels above the instance
+#                                 level get no bonus (they still count as group members).
+#                                 Default: 10
+Solocraft.Max.Level.Diff = 10
+
+#   Solocraft.Dungeon.Level       Instance level for maps not in the built-in classic list.
+#                                 Default: 60
+Solocraft.Dungeon.Level = 60
+
+#   Solocraft.XPBal.Enabled       Lower XP while buffed: XP x (1.04 / multiplier - 0.02).
+#                                 Solo in a 5-man = about 19% XP. 0 = full XP. Default: 1
+Solocraft.XPBal.Enabled = 1
+
+#   Solocraft.FullHealthOnEntry   Fill health and mana when the bonus is first applied. Default: 1
+Solocraft.FullHealthOnEntry = 1
+
+#   Solocraft.TickMs              How often (ms) instances are checked for changes. Default: 1000
+Solocraft.TickMs = 1000
+
+#   Solocraft.<CLASS>             Class weight in % (0-100) applied to the size. Default: 100
+Solocraft.WARRIOR = 100
+Solocraft.PALADIN = 100
+Solocraft.HUNTER = 100
+Solocraft.ROGUE = 100
+Solocraft.PRIEST = 100
+Solocraft.SHAMAN = 100
+Solocraft.MAGE = 100
+Solocraft.WARLOCK = 100
+Solocraft.DRUID = 100
