@@ -31,9 +31,10 @@ namespace LuaPlayer
      */
     int CanTitanGrip(Eluna* E, Player* player)
     {
-        Item* item = E->CHECKOBJ<Item>(2);
+        // 12.1 core: Titan Grip is a player flag, the item argument is accepted but not needed
+        E->CHECKOBJ<Item>(2, false);
 
-        E->Push(player->CanTitanGrip(item));
+        E->Push(player->CanTitanGrip());
         return 1;
     }
 
