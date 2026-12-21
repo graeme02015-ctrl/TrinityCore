@@ -3422,6 +3422,7 @@ enum DemonHunterDevourerSpells
     SPELL_DH_VOID_METAMORPHOSIS_TALENT             = 471306,
     SPELL_DH_VOID_METAMORPHOSIS_STACKS             = 1225789,
     SPELL_DH_VOID_METAMORPHOSIS_CAST               = 1217605,
+    SPELL_DH_VOID_METAMORPHOSIS_READY              = 1213809,
     SPELL_DH_VOID_RAY_CHANNEL                      = 473728,
     SPELL_DH_COLLAPSING_STAR_TALENT                = 1221167,
     SPELL_DH_COLLAPSING_STAR_STACKS                = 1227702,
@@ -3460,6 +3461,28 @@ namespace DevourerSouls
             });
     }
 
+    // At 50 stacks the server grants 1213809, which enables the Void Metamorphosis button
+    void UpdateVoidMetamorphosisReady(Unit* unit)
+    {
+        SpellInfo const* stacksInfo = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, DIFFICULTY_NONE);
+        if (!stacksInfo || !sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE))
+            return;
+
+        if (GetStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS) >= stacksInfo->StackAmount)
+        {
+            if (!unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+                unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
+        }
+        else
+            unit->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+    }
+
+    void AddVoidMetamorphosisStack(Unit* unit)
+    {
+        AddStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS, 1);
+        UpdateVoidMetamorphosisReady(unit);
+    }
+
     // Collapsing Star needs 30 fragments (1221167 effect 0) consumed during Void Metamorphosis
     int32 GetCollapsingStarCost(Unit const* unit)
     {
@@ -3470,13 +3493,20 @@ namespace DevourerSouls
 
     void UpdateCollapsingStarReady(Unit* unit)
     {
+        // Collapsing Star takes over the Void Metamorphosis button, so it also needs 1213809 to be usable
+        bool hasReadyAura = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE) != nullptr;
         if (GetStacks(unit, SPELL_DH_COLLAPSING_STAR_STACKS) >= GetCollapsingStarCost(unit))
         {
             if (!unit->HasAura(SPELL_DH_COLLAPSING_STAR_READY))
                 unit->CastSpell(unit, SPELL_DH_COLLAPSING_STAR_READY, TriggerFlags);
+            if (hasReadyAura && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+                unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
         }
         else
+        {
             unit->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
+            unit->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+        }
     }
 
     // Same as spell_dh_shattered_souls_base_lesser::CreateFragments for Devourer
@@ -3506,7 +3536,7 @@ class spell_dh_devourer_soul_consumed : public SpellScript
         if (!dh->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF))
         {
             if (dh->HasAura(SPELL_DH_VOID_METAMORPHOSIS_TALENT))
-                DevourerSouls::AddStacks(dh, SPELL_DH_VOID_METAMORPHOSIS_STACKS, 1);
+                DevourerSouls::AddVoidMetamorphosisStack(dh);
             return;
         }
 
@@ -3566,6 +3596,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     {
         Unit* target = GetTarget();
         target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_STACKS);
+        target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         target->SetPower(POWER_FURY, target->GetMaxPower(POWER_FURY));
         _drainTicks = 0;
         _furyDebt = 0.0;
@@ -3630,6 +3661,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
 
         target->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_STACKS);
         target->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
+        target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         target->RemoveAurasDueToSpell(SPELL_DH_EMPTINESS_BUFF);
         target->GetSpellHistory()->ResetCooldown(SPELL_DH_VOID_RAY_CHANNEL, true);
 
@@ -3738,7 +3770,7 @@ class spell_dh_entropy : public AuraScript
             return;
 
         if (DevourerSouls::GetStacks(target, SPELL_DH_VOID_METAMORPHOSIS_STACKS) < GetEffect(EFFECT_1)->GetAmountAsInt())
-            DevourerSouls::AddStacks(target, SPELL_DH_VOID_METAMORPHOSIS_STACKS, 1);
+            DevourerSouls::AddVoidMetamorphosisStack(target);
     }
 
     void HandleEnterLeaveCombat(bool isNowInCombat)
