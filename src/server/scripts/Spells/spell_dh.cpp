@@ -3607,8 +3607,9 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
                     uint32(effect->GetEffIndex()), uint32(effect->GetAuraType()), effect->GetMiscValue(), effect->GetMiscValueB(), effect->GetAmount());
         TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) display: transform spell {}, display {}, native display {}, shapeshift form {}",
             target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId(), uint32(target->GetShapeshiftForm()));
-        _drainTicks = 0;
-        _furyDebt = 0.0;
+        _drainSeconds = 0;
+        _generation = ++NextGeneration;
+        ScheduleDrain(target);
 
         // Midnight: Void Metamorphosis readies Collapsing Star and erupts Soul Fragments
         if (AuraEffect const* midnight = target->GetAuraEffect(SPELL_DH_MIDNIGHT_ERUPTION_TALENT, EFFECT_0))
@@ -3628,34 +3629,64 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     }
 
     // Fury drain fitted from combat logs (SimulationCraft, 12.1): 15 + 1.4 * e^(0.0775 * seconds) Fury per second,
-    // 10 Fury in the first second, a tenth of that out of combat or while channeling Void Ray or casting Collapsing Star.
+    // 10 Fury per second in the first second, a tenth of that out of combat or while channeling Void Ray or casting
+    // Collapsing Star. Like retail it is taken 2 Fury at a time, so the bar drains smoothly.
+    double GetDrainPerSecond(Unit const* target) const
+    {
+        double drain = _drainSeconds < 1 ? 10.0 : 15.0 + 1.4 * std::exp(0.0775 * _drainSeconds);
+        if (IsDrainReduced(target))
+            drain *= 0.1;
+        return drain;
+    }
+
+    static constexpr int32 FuryPerDrainTick = 2;
+
+    void ScheduleDrain(Unit* target)
+    {
+        Milliseconds delay = Milliseconds(int64(1000.0 * FuryPerDrainTick / GetDrainPerSecond(target)));
+        delay = std::clamp(delay, 50ms, 1000ms);
+
+        uint32 generation = _generation;
+        target->m_Events.AddEventAtOffset([target, generation]()
+        {
+            Aura* aura = target->GetAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF);
+            if (!aura)
+                return;
+
+            spell_dh_void_metamorphosis_buff* script = aura->GetScript<spell_dh_void_metamorphosis_buff>();
+            if (!script || script->_generation != generation)
+                return;
+
+            script->DrainTick(target);
+        }, delay);
+    }
+
+    void DrainTick(Unit* target)
+    {
+        target->ModifyPower(POWER_FURY, -FuryPerDrainTick);
+
+        // Void Ray and Collapsing Star finish before the form ends
+        if (target->GetPower(POWER_FURY) <= 0
+            && target->GetChannelSpellId() != SPELL_DH_VOID_RAY_CHANNEL
+            && !target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
+        {
+            Remove();
+            return;
+        }
+
+        ScheduleDrain(target);
+    }
+
+    // The drain speeds up with every second spent in the form
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
         Unit* target = GetTarget();
 
-        if (_drainTicks == 0)
+        if (_drainSeconds == 0)
             TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) after 1 sec: transform spell {}, display {}, native display {}",
                 target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId());
 
-        double drain = _drainTicks < 1 ? 10.0 : 15.0 + 1.4 * std::exp(0.0775 * _drainTicks);
-        if (IsDrainReduced(target))
-            drain *= 0.1;
-        ++_drainTicks;
-
-        _furyDebt += drain;
-        int32 wholeFury = int32(_furyDebt);
-        _furyDebt -= wholeFury;
-        if (wholeFury > 0)
-            target->ModifyPower(POWER_FURY, -wholeFury);
-
-        if (target->GetPower(POWER_FURY) > 0)
-            return;
-
-        // Void Ray and Collapsing Star finish before the form ends
-        if (target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL || target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
-            return;
-
-        Remove();
+        ++_drainSeconds;
     }
 
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
@@ -3663,7 +3694,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         Unit* target = GetTarget();
         // Temporary: logged as an error so it shows with default log settings while Void Metamorphosis is being tested
         TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) removed from {}: remove mode {}, {} sec, Fury {}/{}",
-            target->GetName(), uint32(GetTargetApplication()->GetRemoveMode()), _drainTicks,
+            target->GetName(), uint32(GetTargetApplication()->GetRemoveMode()), _drainSeconds,
             target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
         target->SetPower(POWER_FURY, 0);
 
@@ -3701,8 +3732,9 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         return false;
     }
 
-    int32 _drainTicks = 0;
-    double _furyDebt = 0.0;
+    int32 _drainSeconds = 0;
+    uint32 _generation = 0;
+    static inline uint32 NextGeneration = 0;
 };
 
 // 1221150 - Collapsing Star
