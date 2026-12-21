@@ -25,6 +25,7 @@
 #include "AreaTriggerAI.h"
 #include "Containers.h"
 #include "DB2Stores.h"
+#include "Log.h"
 #include "PathGenerator.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -35,6 +36,7 @@
 #include "SpellMgr.h"
 #include "SpellScript.h"
 #include "TaskScheduler.h"
+#include <cmath>
 #include <numeric>
 
 enum DemonHunterSpells
@@ -3406,6 +3408,497 @@ class spell_dh_wave_of_debilitation : public AuraScript
     }
 };
 
+/*
+ * Devourer soul economy (Void Metamorphosis loop).
+ * Merged from Teddy's old "DH fixes" custom scripts and reworked against
+ * 12.1.7.71586 spell data. Soul Fragment spawning itself is handled above by
+ * spell_dh_shattered_souls_devourer / at_dh_shattered_souls_devourer; the
+ * scripts below make consumed fragments feed Void Metamorphosis, Collapsing
+ * Star and Emptiness, and run the Fury drain that ends Void Metamorphosis.
+ */
+enum DemonHunterDevourerSpells
+{
+    SPELL_DH_DEVOURER_CONSUME_SOUL_ENERGIZE        = 1223628,
+    SPELL_DH_DEVOURER_REAP                         = 1226019,
+    SPELL_DH_VOID_METAMORPHOSIS_TALENT             = 471306,
+    SPELL_DH_VOID_METAMORPHOSIS_STACKS             = 1225789,
+    SPELL_DH_VOID_METAMORPHOSIS_CAST               = 1217605,
+    SPELL_DH_VOID_METAMORPHOSIS_READY              = 1213809,
+    SPELL_DH_VOID_RAY_CHANNEL                      = 473728,
+    SPELL_DH_COLLAPSING_STAR_TALENT                = 1221167,
+    SPELL_DH_COLLAPSING_STAR_STACKS                = 1227702,
+    SPELL_DH_COLLAPSING_STAR                       = 1221150,
+    SPELL_DH_COLLAPSING_STAR_DAMAGE                = 1221162,
+    SPELL_DH_COLLAPSING_STAR_READY                 = 1221171,
+    SPELL_DH_STAR_FRAGMENTS_TALENT                 = 1240204,
+    SPELL_DH_EMPTINESS_TALENT                      = 1242492,
+    SPELL_DH_EMPTINESS_BUFF                        = 1242504,
+    SPELL_DH_ROLLING_TORMENT_TALENT                = 1244237,
+    SPELL_DH_ROLLING_TORMENT_BUFF                  = 1244235,
+    SPELL_DH_MIDNIGHT_ERUPTION_TALENT              = 1250094,
+};
+
+namespace DevourerSouls
+{
+    TriggerCastFlags constexpr TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR;
+
+    uint8 GetStacks(Unit const* unit, uint32 spellId)
+    {
+        Aura const* aura = unit->GetAura(spellId);
+        return aura ? aura->GetStackAmount() : 0;
+    }
+
+    void AddStacks(Unit* unit, uint32 spellId, int32 stacks)
+    {
+        if (stacks <= 0)
+            return;
+
+        if (Aura* aura = unit->GetAura(spellId))
+            aura->ModStackAmount(stacks);
+        else
+            unit->CastSpell(unit, spellId, CastSpellExtraArgsInit{
+                .TriggerFlags = TriggerFlags,
+                .SpellValueOverrides = { { SPELLVALUE_AURA_STACK, stacks } }
+            });
+    }
+
+    // At 50 stacks the server grants 1213809, which enables the Void Metamorphosis button
+    void UpdateVoidMetamorphosisReady(Unit* unit)
+    {
+        SpellInfo const* stacksInfo = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, DIFFICULTY_NONE);
+        if (!stacksInfo || !sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE))
+            return;
+
+        if (GetStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS) >= stacksInfo->StackAmount)
+        {
+            if (!unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+                unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
+        }
+        else
+            unit->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+    }
+
+    void AddVoidMetamorphosisStack(Unit* unit)
+    {
+        AddStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS, 1);
+        UpdateVoidMetamorphosisReady(unit);
+    }
+
+    // Collapsing Star needs 30 fragments (1221167 effect 0) consumed during Void Metamorphosis
+    int32 GetCollapsingStarCost(Unit const* unit)
+    {
+        if (AuraEffect const* talent = unit->GetAuraEffect(SPELL_DH_COLLAPSING_STAR_TALENT, EFFECT_0))
+            return talent->GetAmountAsInt();
+        return 30;
+    }
+
+    void UpdateCollapsingStarReady(Unit* unit)
+    {
+        // Collapsing Star takes over the Void Metamorphosis button, so it also needs 1213809 to be usable
+        bool hasReadyAura = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE) != nullptr;
+        if (GetStacks(unit, SPELL_DH_COLLAPSING_STAR_STACKS) >= GetCollapsingStarCost(unit))
+        {
+            if (!unit->HasAura(SPELL_DH_COLLAPSING_STAR_READY))
+                unit->CastSpell(unit, SPELL_DH_COLLAPSING_STAR_READY, TriggerFlags);
+            if (hasReadyAura && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+                unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
+        }
+        else
+        {
+            unit->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
+            unit->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+        }
+    }
+
+    // Same as spell_dh_shattered_souls_base_lesser::CreateFragments for Devourer
+    void SpawnFragments(Unit* source, Unit* dh, int32 count)
+    {
+        static constexpr std::array<uint32, 2> spells = { SPELL_DH_SHATTERED_SOUL_DEVOURER_LESSER_RIGHT, SPELL_DH_SHATTERED_SOUL_DEVOURER_LESSER_LEFT };
+        for (int32 i = 0; i < count; ++i)
+            source->CastSpell(dh, Trinity::Containers::SelectRandomContainerElement(spells), TRIGGERED_DONT_REPORT_CAST_ERROR);
+    }
+}
+
+// 1223628 - Consume Soul (Devourer, every consumed Soul Fragment ends here)
+class spell_dh_devourer_soul_consumed : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS, SPELL_DH_VOID_METAMORPHOSIS_BUFF,
+            SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY, SPELL_DH_EMPTINESS_BUFF });
+    }
+
+    void HandleSoulConsumed(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* dh = GetHitUnit();
+        if (!dh || dh != GetCaster())
+            return;
+
+        if (!dh->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF))
+        {
+            if (dh->HasAura(SPELL_DH_VOID_METAMORPHOSIS_TALENT))
+                DevourerSouls::AddVoidMetamorphosisStack(dh);
+            return;
+        }
+
+        if (dh->HasAura(SPELL_DH_COLLAPSING_STAR_TALENT) || dh->HasAura(SPELL_DH_MIDNIGHT_ERUPTION_TALENT))
+        {
+            DevourerSouls::AddStacks(dh, SPELL_DH_COLLAPSING_STAR_STACKS, 1);
+            DevourerSouls::UpdateCollapsingStarReady(dh);
+        }
+
+        if (dh->HasAura(SPELL_DH_EMPTINESS_TALENT))
+            DevourerSouls::AddStacks(dh, SPELL_DH_EMPTINESS_BUFF, 1);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_dh_devourer_soul_consumed::HandleSoulConsumed, EFFECT_0, SPELL_EFFECT_ENERGIZE);
+    }
+};
+
+// 1217605 - Void Metamorphosis (needs 50 consumed Soul Fragments)
+class spell_dh_void_metamorphosis : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS });
+    }
+
+    SpellCastResult CheckCast()
+    {
+        Unit* caster = GetCaster();
+        if (GetSpell()->IsTriggered() || !caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_TALENT))
+            return SPELL_CAST_OK;
+
+        SpellInfo const* stacksInfo = sSpellMgr->AssertSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, GetCastDifficulty());
+        if (DevourerSouls::GetStacks(caster, SPELL_DH_VOID_METAMORPHOSIS_STACKS) < stacksInfo->StackAmount)
+            return SPELL_FAILED_NOT_READY;
+
+        return SPELL_CAST_OK;
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_dh_void_metamorphosis::CheckCast);
+    }
+};
+
+// 1217607 - Void Metamorphosis (buff, no duration: lasts until Fury runs out)
+class spell_dh_void_metamorphosis_buff : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY,
+            SPELL_DH_EMPTINESS_BUFF, SPELL_DH_ROLLING_TORMENT_BUFF, SPELL_DH_VOID_RAY_CHANNEL, SPELL_DH_COLLAPSING_STAR });
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Unit* target = GetTarget();
+        target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_STACKS);
+        target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+        target->SetPower(POWER_FURY, target->GetMaxPower(POWER_FURY));
+        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) applied to {}: Fury {}/{}",
+            target->GetName(), target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
+        for (AuraEffect const* effect : GetAura()->GetAuraEffects())
+            if (effect)
+                TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) effect {}: aura {}, misc {}, misc2 {}, amount {}",
+                    uint32(effect->GetEffIndex()), uint32(effect->GetAuraType()), effect->GetMiscValue(), effect->GetMiscValueB(), effect->GetAmount());
+        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) display: transform spell {}, display {}, native display {}, shapeshift form {}",
+            target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId(), uint32(target->GetShapeshiftForm()));
+        _drainSeconds = 0;
+        _generation = ++NextGeneration;
+        ScheduleDrain(target);
+
+        // Midnight: Void Metamorphosis readies Collapsing Star and erupts Soul Fragments
+        if (AuraEffect const* midnight = target->GetAuraEffect(SPELL_DH_MIDNIGHT_ERUPTION_TALENT, EFFECT_0))
+        {
+            int32 missing = DevourerSouls::GetCollapsingStarCost(target) - DevourerSouls::GetStacks(target, SPELL_DH_COLLAPSING_STAR_STACKS);
+            DevourerSouls::AddStacks(target, SPELL_DH_COLLAPSING_STAR_STACKS, missing);
+            DevourerSouls::UpdateCollapsingStarReady(target);
+            DevourerSouls::SpawnFragments(target, target, midnight->GetAmountAsInt());
+        }
+    }
+
+    bool IsDrainReduced(Unit const* target) const
+    {
+        return !target->IsInCombat()
+            || target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL
+            || target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR);
+    }
+
+    // Fury drain fitted from combat logs (SimulationCraft, 12.1): 15 + 1.4 * e^(0.0775 * seconds) Fury per second,
+    // 10 Fury per second in the first second, a tenth of that out of combat or while channeling Void Ray or casting
+    // Collapsing Star. Like retail it is taken 2 Fury at a time, so the bar drains smoothly.
+    double GetDrainPerSecond(Unit const* target) const
+    {
+        double drain = _drainSeconds < 1 ? 10.0 : 15.0 + 1.4 * std::exp(0.0775 * _drainSeconds);
+        if (IsDrainReduced(target))
+            drain *= 0.1;
+        return drain;
+    }
+
+    static constexpr int32 FuryPerDrainTick = 2;
+
+    void ScheduleDrain(Unit* target)
+    {
+        Milliseconds delay = Milliseconds(int64(1000.0 * FuryPerDrainTick / GetDrainPerSecond(target)));
+        delay = std::clamp(delay, 50ms, 1000ms);
+
+        uint32 generation = _generation;
+        target->m_Events.AddEventAtOffset([target, generation]()
+        {
+            Aura* aura = target->GetAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF);
+            if (!aura)
+                return;
+
+            spell_dh_void_metamorphosis_buff* script = aura->GetScript<spell_dh_void_metamorphosis_buff>();
+            if (!script || script->_generation != generation)
+                return;
+
+            script->DrainTick(target);
+        }, delay);
+    }
+
+    void DrainTick(Unit* target)
+    {
+        target->ModifyPower(POWER_FURY, -FuryPerDrainTick);
+
+        // Void Ray and Collapsing Star finish before the form ends
+        if (target->GetPower(POWER_FURY) <= 0
+            && target->GetChannelSpellId() != SPELL_DH_VOID_RAY_CHANNEL
+            && !target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
+        {
+            Remove();
+            return;
+        }
+
+        ScheduleDrain(target);
+    }
+
+    // The drain speeds up with every second spent in the form
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        Unit* target = GetTarget();
+
+        if (_drainSeconds == 0)
+            TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) after 1 sec: transform spell {}, display {}, native display {}",
+                target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId());
+
+        ++_drainSeconds;
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Unit* target = GetTarget();
+        // Temporary: logged as an error so it shows with default log settings while Void Metamorphosis is being tested
+        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) removed from {}: remove mode {}, {} sec, Fury {}/{}",
+            target->GetName(), uint32(GetTargetApplication()->GetRemoveMode()), _drainSeconds,
+            target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
+        target->SetPower(POWER_FURY, 0);
+
+        // Rolling Torment: unspent Collapsing Star fragments return as Fury and a damage buff
+        uint8 unspent = DevourerSouls::GetStacks(target, SPELL_DH_COLLAPSING_STAR_STACKS);
+        if (unspent)
+            if (AuraEffect const* rollingTorment = target->GetAuraEffect(SPELL_DH_ROLLING_TORMENT_TALENT, EFFECT_0))
+            {
+                target->ModifyPower(POWER_FURY, rollingTorment->GetAmountAsInt() * unspent);
+                DevourerSouls::AddStacks(target, SPELL_DH_ROLLING_TORMENT_BUFF, unspent);
+            }
+
+        target->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_STACKS);
+        target->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
+        target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+        target->RemoveAurasDueToSpell(SPELL_DH_EMPTINESS_BUFF);
+        target->GetSpellHistory()->ResetCooldown(SPELL_DH_VOID_RAY_CHANNEL, true);
+
+        if (target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL)
+            target->InterruptSpell(CURRENT_CHANNELED_SPELL);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_void_metamorphosis_buff::HandleApply, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_void_metamorphosis_buff::HandlePeriodic, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_void_metamorphosis_buff::HandleRemove, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        DoCheckProc += AuraCheckProcFn(spell_dh_void_metamorphosis_buff::CheckProc);
+    }
+
+    // The buff has Transform effects and procs on harmful spells, so the core treats it as breakable crowd control
+    // and drops it on the first damaging spell. The form only ends when Fury runs out.
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& /*eventInfo*/)
+    {
+        return false;
+    }
+
+    int32 _drainSeconds = 0;
+    uint32 _generation = 0;
+    static inline uint32 NextGeneration = 0;
+};
+
+// 1221150 - Collapsing Star
+class spell_dh_collapsing_star : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_COLLAPSING_STAR_DAMAGE, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (Unit* target = GetExplTargetUnit())
+            caster->CastSpell(target, SPELL_DH_COLLAPSING_STAR_DAMAGE, CastSpellExtraArgsInit{
+                .TriggerFlags = DevourerSouls::TriggerFlags,
+                .TriggeringSpell = GetSpell()
+            });
+
+        if (Aura* stacks = caster->GetAura(SPELL_DH_COLLAPSING_STAR_STACKS))
+            stacks->ModStackAmount(-DevourerSouls::GetCollapsingStarCost(caster));
+        caster->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
+        DevourerSouls::UpdateCollapsingStarReady(caster);
+
+        // Star Fragments
+        if (AuraEffect const* starFragments = caster->GetAuraEffect(SPELL_DH_STAR_FRAGMENTS_TALENT, EFFECT_0))
+            DevourerSouls::SpawnFragments(GetExplTargetUnit() ? GetExplTargetUnit() : caster, caster, starFragments->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_collapsing_star::HandleAfterCast);
+    }
+};
+
+// 1217610 - Devour
+class spell_dh_devour : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEVOURER_REAP })
+            && ValidateSpellEffect({ { SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13 } });
+    }
+
+    // Void Metamorphosis effect 13: Devour reduces the recharge of Reap by 1 sec
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* reduction = caster->GetAuraEffect(SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13);
+        if (!reduction)
+            return;
+
+        Milliseconds mod = Milliseconds(-reduction->GetAmountAsInt());
+        SpellInfo const* reap = sSpellMgr->AssertSpellInfo(SPELL_DH_DEVOURER_REAP, GetCastDifficulty());
+        if (reap->ChargeCategoryId)
+            caster->GetSpellHistory()->ModifyChargeRecoveryTime(reap->ChargeCategoryId, mod);
+        else
+            caster->GetSpellHistory()->ModifyCooldown(reap, mod);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_devour::HandleAfterCast);
+    }
+};
+
+// 1261684 - Entropy
+class spell_dh_entropy : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS, SPELL_DH_VOID_METAMORPHOSIS_BUFF })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    // In combat: a Soul Fragment every 12 sec. Out of combat: a Void Metamorphosis stack every second, up to 25.
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        Unit* target = GetTarget();
+        if (target->IsInCombat())
+        {
+            DevourerSouls::SpawnFragments(target, target, 1);
+            return;
+        }
+
+        if (AuraEffect* periodic = GetEffect(EFFECT_0))
+            periodic->SetPeriodicTimer(std::max(periodic->GetPeriod() - 1000, 0));
+
+        if (target->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF) || !target->HasAura(SPELL_DH_VOID_METAMORPHOSIS_TALENT))
+            return;
+
+        if (DevourerSouls::GetStacks(target, SPELL_DH_VOID_METAMORPHOSIS_STACKS) < GetEffect(EFFECT_1)->GetAmountAsInt())
+            DevourerSouls::AddVoidMetamorphosisStack(target);
+    }
+
+    void HandleEnterLeaveCombat(bool isNowInCombat)
+    {
+        if (!isNowInCombat)
+            return;
+
+        // First fragment comes on entering combat, then every 12 sec
+        if (AuraEffect* periodic = GetEffect(EFFECT_0))
+            periodic->SetPeriodicTimer(0);
+        DevourerSouls::SpawnFragments(GetTarget(), GetTarget(), 1);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_entropy::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_entropy::HandleEnterLeaveCombat);
+    }
+};
+
+// 1242504 - Emptiness (0.25% haste per Soul Fragment consumed during Void Metamorphosis)
+class spell_dh_emptiness : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_EMPTINESS_TALENT, EFFECT_0 } });
+    }
+
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        // per stack; the core multiplies by the stack count
+        if (AuraEffect const* talent = GetUnitOwner()->GetAuraEffect(SPELL_DH_EMPTINESS_TALENT, EFFECT_0))
+            amount = talent->GetAmount() / 100.0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_emptiness::CalculateAmount, EFFECT_0, SPELL_AURA_MOD_MELEE_RANGED_CASTING_HASTE);
+    }
+};
+
+// 1250088 - Midnight (Collapsing Star critical damage scales with critical strike chance)
+class spell_dh_midnight_crit_scaling : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (!player)
+            return;
+
+        AuraEffect* critBonus = GetEffect(EFFECT_0);
+        AuraEffect const* scaling = GetEffect(EFFECT_2);
+        if (!critBonus || !scaling)
+            return;
+
+        SpellEffectValue amount = *player->m_activePlayerData->SpellCritPercentage * scaling->GetAmount() / 100.0;
+        if (std::abs(critBonus->GetAmount() - amount) > 0.01)
+            critBonus->ChangeAmount(amount);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_midnight_crit_scaling::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -3533,4 +4026,14 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterAreaTriggerAI(areatrigger_dh_sigil_of_silence);
     RegisterAreaTriggerAI(areatrigger_dh_sigil_of_misery);
     RegisterAreaTriggerAI(areatrigger_dh_sigil_of_spite);
+
+    // Devourer soul economy
+    RegisterSpellScript(spell_dh_devourer_soul_consumed);
+    RegisterSpellScript(spell_dh_void_metamorphosis);
+    RegisterSpellScript(spell_dh_void_metamorphosis_buff);
+    RegisterSpellScript(spell_dh_collapsing_star);
+    RegisterSpellScript(spell_dh_devour);
+    RegisterSpellScript(spell_dh_entropy);
+    RegisterSpellScript(spell_dh_emptiness);
+    RegisterSpellScript(spell_dh_midnight_crit_scaling);
 }
