@@ -3601,6 +3601,12 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->SetPower(POWER_FURY, target->GetMaxPower(POWER_FURY));
         TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) applied to {}: Fury {}/{}",
             target->GetName(), target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
+        for (AuraEffect const* effect : GetAura()->GetAuraEffects())
+            if (effect)
+                TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) effect {}: aura {}, misc {}, misc2 {}, amount {}",
+                    uint32(effect->GetEffIndex()), uint32(effect->GetAuraType()), effect->GetMiscValue(), effect->GetMiscValueB(), effect->GetAmount());
+        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) display: transform spell {}, display {}, native display {}, shapeshift form {}",
+            target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId(), uint32(target->GetShapeshiftForm()));
         _drainTicks = 0;
         _furyDebt = 0.0;
 
@@ -3626,6 +3632,10 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
         Unit* target = GetTarget();
+
+        if (_drainTicks == 0)
+            TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) after 1 sec: transform spell {}, display {}, native display {}",
+                target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId());
 
         double drain = _drainTicks < 1 ? 10.0 : 15.0 + 1.4 * std::exp(0.0775 * _drainTicks);
         if (IsDrainReduced(target))
