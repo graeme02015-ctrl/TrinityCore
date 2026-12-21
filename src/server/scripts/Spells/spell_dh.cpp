@@ -288,6 +288,7 @@ enum DemonHunterSpells
     SPELL_DH_VOIDSTEP                              = 1223157,
     SPELL_DH_VOID_METAMORPHOSIS_BUFF               = 1217607,
     SPELL_DH_VOID_RAY_DAMAGE                       = 1213649,
+    SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS         = 1214595,
     SPELL_DH_WAVE_OF_DEBILITATION_TALENT           = 452403,
     SPELL_DH_WAVE_OF_DEBILITATION_SLOW             = 453263,
     SPELL_DH_WINGS_OF_WRATH                        = 1266493
@@ -1688,7 +1689,7 @@ class spell_dh_fiery_brand : public SpellScript
     }
 };
 
-// 1240203 - Focused Ray (attached to 1213649 - Void Ray)
+// 1240203 - Focused Ray (attached to 1213649, 1214595 - Void Ray)
 class spell_dh_focused_ray : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -3361,16 +3362,20 @@ class spell_dh_void_ray : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_VOID_RAY_DAMAGE });
+        return ValidateSpellInfo({ SPELL_DH_VOID_RAY_DAMAGE, SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS });
     }
 
     void HandleEffectPeriodic(AuraEffect const* aurEff) const
     {
         if (Unit* caster = GetCaster())
-            caster->CastSpell(nullptr, SPELL_DH_VOID_RAY_DAMAGE, CastSpellExtraArgsInit{
+        {
+            // Void Metamorphosis has its own damage spell, stronger and without the Fury cost
+            uint32 damageSpellId = caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF) ? SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS : SPELL_DH_VOID_RAY_DAMAGE;
+            caster->CastSpell(nullptr, damageSpellId, CastSpellExtraArgsInit{
                 .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
                 .TriggeringAura = aurEff
             });
+        }
     }
 
     void Register() override
@@ -3632,10 +3637,14 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
 
     static constexpr int32 FuryPerDrainTick = 2;
 
+    // Custom: share of the retail drain rate that is used, 1.0 is retail
+    static constexpr double DrainRateMultiplier = 0.5;
+
     void ScheduleDrain(Unit* target)
     {
         Milliseconds delay = Milliseconds(int64(1000.0 * FuryPerDrainTick / GetDrainPerSecond(target)));
         delay = std::clamp(delay, 50ms, 1000ms);
+        delay = Milliseconds(int64(delay.count() / DrainRateMultiplier));
 
         uint32 generation = _generation;
         target->m_Events.AddEventAtOffset([target, generation]()
