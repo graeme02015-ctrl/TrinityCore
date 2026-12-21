@@ -1787,7 +1787,7 @@ namespace LuaGlobalFunctions
 #if ELUNA_EXPANSION < EXP_RETAIL
                 if (!creature->Create(map->GenerateLowGuid<HighGuid::Unit>(), map, phase, entry, pos))
 #else
-                if (!creature->CreateCreature(entry, map, pos))
+                if (!creature->Create(map->GenerateLowGuid<HighGuid::Creature>(), map, InitialPhaseShift(), entry, pos, nullptr, 0))
 #endif
                 {
                     delete creature;
@@ -1860,20 +1860,26 @@ namespace LuaGlobalFunctions
                 return 1;
             }
 
-            GameObject* object = new GameObject;
-            uint32 guidLow = map->GenerateLowGuid<HighGuid::GameObject>();
             QuaternionData rot = QuaternionData::fromEulerAnglesZYX(o, 0.f, 0.f);
 
 #if ELUNA_EXPANSION < EXP_RETAIL
+            GameObject* object = new GameObject;
+            uint32 guidLow = map->GenerateLowGuid<HighGuid::GameObject>();
             if (!object->Create(guidLow, objectInfo->entry, map, phase, Position(x, y, z, o), rot, 0, GO_STATE_READY))
-#else
-            if (!object->CreateGameObject(objectInfo->entry, map, Position(x, y, z, o), rot, 0, GO_STATE_READY))
-#endif
             {
                 delete object;
                 E->Push();
                 return 1;
             }
+#else
+            ObjectGuid::LowType guidLow = 0;
+            GameObject* object = GameObject::CreateGameObject(objectInfo->entry, map, Position(x, y, z, o), rot, InitialPhaseShift(), 255, GO_STATE_READY);
+            if (!object)
+            {
+                E->Push();
+                return 1;
+            }
+#endif
 
             if (durorresptime)
                 object->SetRespawnTime(durorresptime);

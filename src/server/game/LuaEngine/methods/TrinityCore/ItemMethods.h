@@ -656,7 +656,8 @@ namespace LuaItem
 #if ELUNA_EXPANSION < EXP_RETAIL
         E->Push(item->GetTemplate()->AllowableRace);
 #else
-        E->Push(item->GetTemplate()->GetAllowableRace().RawValue);
+        // 12.1.7 core: race mask is two 32-bit words; return the low word (races 0-31)
+        E->Push(uint32(item->GetTemplate()->GetAllowableRace().RawValue[0]));
 #endif
         return 1;
     }
