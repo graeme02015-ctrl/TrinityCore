@@ -3674,6 +3674,14 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         AfterEffectApply += AuraEffectApplyFn(spell_dh_void_metamorphosis_buff::HandleApply, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_void_metamorphosis_buff::HandlePeriodic, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY);
         AfterEffectRemove += AuraEffectRemoveFn(spell_dh_void_metamorphosis_buff::HandleRemove, EFFECT_6, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        DoCheckProc += AuraCheckProcFn(spell_dh_void_metamorphosis_buff::CheckProc);
+    }
+
+    // The buff has Transform effects and procs on harmful spells, so the core treats it as breakable crowd control
+    // and drops it on the first damaging spell. The form only ends when Fury runs out.
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& /*eventInfo*/)
+    {
+        return false;
     }
 
     int32 _drainTicks = 0;
