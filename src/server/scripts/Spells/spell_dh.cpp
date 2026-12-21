@@ -25,7 +25,6 @@
 #include "AreaTriggerAI.h"
 #include "Containers.h"
 #include "DB2Stores.h"
-#include "Log.h"
 #include "PathGenerator.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -3599,14 +3598,6 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_STACKS);
         target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         target->SetPower(POWER_FURY, target->GetMaxPower(POWER_FURY));
-        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) applied to {}: Fury {}/{}",
-            target->GetName(), target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
-        for (AuraEffect const* effect : GetAura()->GetAuraEffects())
-            if (effect)
-                TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) effect {}: aura {}, misc {}, misc2 {}, amount {}",
-                    uint32(effect->GetEffIndex()), uint32(effect->GetAuraType()), effect->GetMiscValue(), effect->GetMiscValueB(), effect->GetAmount());
-        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) display: transform spell {}, display {}, native display {}, shapeshift form {}",
-            target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId(), uint32(target->GetShapeshiftForm()));
         _drainSeconds = 0;
         _generation = ++NextGeneration;
         ScheduleDrain(target);
@@ -3680,22 +3671,12 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     // The drain speeds up with every second spent in the form
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
-        Unit* target = GetTarget();
-
-        if (_drainSeconds == 0)
-            TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) after 1 sec: transform spell {}, display {}, native display {}",
-                target->GetTransformSpell(), target->GetDisplayId(), target->GetNativeDisplayId());
-
         ++_drainSeconds;
     }
 
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         Unit* target = GetTarget();
-        // Temporary: logged as an error so it shows with default log settings while Void Metamorphosis is being tested
-        TC_LOG_ERROR("scripts.spells", "Void Metamorphosis (1217607) removed from {}: remove mode {}, {} sec, Fury {}/{}",
-            target->GetName(), uint32(GetTargetApplication()->GetRemoveMode()), _drainSeconds,
-            target->GetPower(POWER_FURY), target->GetMaxPower(POWER_FURY));
         target->SetPower(POWER_FURY, 0);
 
         // Rolling Torment: unspent Collapsing Star fragments return as Fury and a damage buff
