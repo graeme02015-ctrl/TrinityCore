@@ -3609,14 +3609,16 @@ namespace DevourerSouls
 
     void UpdateCollapsingStarReady(Unit* unit)
     {
+        // The button stays blocked while Collapsing Star is being cast, see spell_dh_collapsing_star::OnPrecast
+        bool isCasting = unit->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR) != nullptr;
+
         // Collapsing Star takes over the Void Metamorphosis button, so it also needs 1213809 to be usable
         bool hasReadyAura = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE) != nullptr;
-        if (GetStacks(unit, SPELL_DH_COLLAPSING_STAR_STACKS) >= GetCollapsingStarCost(unit))
+        if (!isCasting && GetStacks(unit, SPELL_DH_COLLAPSING_STAR_STACKS) >= GetCollapsingStarCost(unit))
         {
             if (!unit->HasAura(SPELL_DH_COLLAPSING_STAR_READY))
                 unit->CastSpell(unit, SPELL_DH_COLLAPSING_STAR_READY, TriggerFlags);
-            // Not while it is being cast, see spell_dh_collapsing_star::OnPrecast
-            if (hasReadyAura && !unit->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR) && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+            if (hasReadyAura && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
                 unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
         }
         else
@@ -3981,12 +3983,14 @@ class spell_dh_collapsing_star : public SpellScript
             SPELL_DH_DARK_MATTER_BUFF, SPELL_DH_METEOR_SHOWER_DEVOURER });
     }
 
-    // Collapsing Star shares its button with Void Metamorphosis, which needs 1213809. Without it the client doesn't let the
-    // button be pressed again during the cast. Such a press would be queued, fail once the fragments are spent and leave
-    // the player with a global cooldown for nothing.
+    // Collapsing Star replaces the Void Metamorphosis button (1221171). A second press during the cast would be queued, fail
+    // once the fragments are spent and leave the player with a global cooldown for nothing. Turn it back into Void
+    // Metamorphosis, which can't be pressed without 1213809. Removing only 1213809 is not enough, because the client doesn't
+    // check it while the button is replaced.
     void OnPrecast() override
     {
         Unit* caster = GetCaster();
+        caster->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
         caster->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         ScheduleReadyUpdate(caster);
     }
