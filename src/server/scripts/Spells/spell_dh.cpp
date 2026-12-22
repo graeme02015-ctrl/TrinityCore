@@ -57,6 +57,7 @@ enum DemonHunterSpells
     SPELL_DH_BURNING_HATRED                        = 320374,
     SPELL_DH_CALCIFIED_SPIKES_TALENT               = 389720,
     SPELL_DH_CALCIFIED_SPIKES_MOD_DAMAGE           = 391171,
+    SPELL_DH_CHAOS_BRAND_DEBUFF                    = 1490,
     SPELL_DH_CHAOS_NOVA                            = 179057,
     SPELL_DH_CHAOS_STRIKE                          = 162794,
     SPELL_DH_CHAOS_STRIKE_ENERGIZE                 = 193840,
@@ -159,6 +160,8 @@ enum DemonHunterSpells
     SPELL_DH_ILLIDANS_GRASP_DAMAGE                 = 208618,
     SPELL_DH_ILLIDANS_GRASP_JUMP_DEST              = 208175,
     SPELL_DH_IMMOLATION_AURA                       = 258920,
+    SPELL_DH_IMPENDING_APOCALYPSE_BUFF             = 1227338,
+    SPELL_DH_IMPENDING_APOCALYPSE_TALENT           = 1227707,
     SPELL_DH_INFERNAL_ARMOR_TALENT                 = 320331,
     SPELL_DH_INFERNAL_ARMOR_DAMAGE                 = 320334,
     SPELL_DH_INNER_DEMON_BUFF                      = 390145,
@@ -265,6 +268,7 @@ enum DemonHunterSpells
     SPELL_DH_SOUL_IMMOLATION                       = 1241937,
     SPELL_DH_SOUL_IMMOLATION_ENERGIZE              = 1242475,
     SPELL_DH_SOUL_RENDING                          = 204909,
+    SPELL_DH_SOULSHAPER_TALENT                     = 1238739,
     SPELL_DH_SPIRIT_BOMB_DAMAGE                    = 218677,
     SPELL_DH_SPIRIT_BOMB_HEAL                      = 227255,
     SPELL_DH_SPIRIT_BOMB_VISUAL                    = 218678,
@@ -546,6 +550,52 @@ class spell_dh_calcified_spikes_periodic : public AuraScript
     void Register() override
     {
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_calcified_spikes_periodic::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+};
+
+// 255260 - Chaos Brand
+class spell_dh_chaos_brand : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_CHAOS_BRAND_DEBUFF });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        Unit const* target = eventInfo.GetActionTarget();
+        return damageInfo && damageInfo->GetDamage() > 0 && target && target->IsAlive() && target != eventInfo.GetActor()
+            && !target->HasAura(SPELL_DH_CHAOS_BRAND_DEBUFF);
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        GetTarget()->CastSpell(eventInfo.GetActionTarget(), SPELL_DH_CHAOS_BRAND_DEBUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringAura = aurEff
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_chaos_brand::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_chaos_brand::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 1490 - Chaos Brand (no duration: lasts until the target leaves combat)
+class spell_dh_chaos_brand_debuff : public AuraScript
+{
+    void HandleEnterLeaveCombat(bool isNowInCombat)
+    {
+        if (!isNowInCombat)
+            Remove();
+    }
+
+    void Register() override
+    {
+        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_chaos_brand_debuff::HandleEnterLeaveCombat);
     }
 };
 
@@ -861,6 +911,35 @@ class spell_dh_critical_chaos : public AuraScript
     }
 };
 
+// Soul Fragments that Reap, Cull and Eradicate gather, shared by the gathering itself and Soulshaper
+struct DevourerSoulGathering
+{
+    static std::vector<AreaTrigger*> GetFragments(Unit const* caster, SpellInfo const* gatheringSpell)
+    {
+        AuraEffect const* shatteredSouls = caster->GetAuraEffect(SPELL_DH_SHATTERED_SOULS_DEVOURER, EFFECT_1);
+        if (!shatteredSouls)
+            return {};
+
+        float range = gatheringSpell->GetMaxRange();
+
+        std::vector<AreaTrigger*> soulFragments = caster->GetAreaTriggers(SPELL_DH_SOUL_FRAGMENT_DEVOURER);
+        Trinity::Containers::EraseIf(soulFragments, [caster, range](AreaTrigger const* at) { return !at->IsWithinDist(caster, range); });
+
+        // Moment of Craving uses charges, spell mods with charges don't update the amount of passive auras so calculate it here
+        std::size_t maxFragments = std::size_t(std::max<SpellEffectValue>(shatteredSouls->GetSpellEffectInfo().CalcValue(caster), 0));
+        if (soulFragments.size() > maxFragments)
+            soulFragments.resize(maxFragments);
+
+        return soulFragments;
+    }
+};
+
+// Number of gathered Soul Fragments, passed from Reap, Cull and Eradicate to their damage spells
+struct SoulshaperArgs
+{
+    std::size_t SoulFragments = 0;
+};
+
 // 1245453 - Cull
 class spell_dh_cull : public SpellScript
 {
@@ -871,9 +950,11 @@ class spell_dh_cull : public SpellScript
 
     void HandleDamage(SpellEffIndex /*effIndex*/) const
     {
+        // Soul Fragments are gathered right after this hit
         GetCaster()->CastSpell(GetHitUnit(), SPELL_DH_CULL_DAMAGE, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
-            .TriggeringSpell = GetSpell()
+            .TriggeringSpell = GetSpell(),
+            .CustomArg = SoulshaperArgs{ .SoulFragments = DevourerSoulGathering::GetFragments(GetCaster(), GetSpellInfo()).size() }
         });
     }
 
@@ -1393,13 +1474,19 @@ class spell_dh_eradicate : public SpellScript
         return ValidateSpellInfo({ SPELL_DH_ERADICATE_DAMAGE, SPELL_DH_ERADICATE_DAMAGE_METAMORPHOSIS, SPELL_DH_VOID_METAMORPHOSIS_BUFF });
     }
 
-    void HandleDamage(SpellEffIndex /*effIndex*/) const
+    void HandleDamage(SpellEffIndex /*effIndex*/)
     {
         Unit* caster = GetCaster();
+
+        // Soul Fragments are gathered right after the first hit, count them once so that every target uses the same amount
+        if (!_soulFragments)
+            _soulFragments = DevourerSoulGathering::GetFragments(caster, GetSpellInfo()).size();
+
         caster->CastSpell(GetHitUnit(), caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF)
             ? SPELL_DH_ERADICATE_DAMAGE_METAMORPHOSIS : SPELL_DH_ERADICATE_DAMAGE, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
-            .TriggeringSpell = GetSpell()
+            .TriggeringSpell = GetSpell(),
+            .CustomArg = SoulshaperArgs{ .SoulFragments = *_soulFragments }
         });
     }
 
@@ -1407,6 +1494,8 @@ class spell_dh_eradicate : public SpellScript
     {
         OnEffectHitTarget += SpellEffectFn(spell_dh_eradicate::HandleDamage, EFFECT_0, SPELL_EFFECT_DUMMY);
     }
+
+    Optional<std::size_t> _soulFragments;
 };
 
 // 1238488 - Moment of Craving (attached to 473728 - Void Ray)
@@ -2334,9 +2423,11 @@ class spell_dh_reap : public SpellScript
 
     void HandleDamage(SpellEffIndex /*effIndex*/) const
     {
+        // Soul Fragments are gathered right after this hit
         GetCaster()->CastSpell(GetHitUnit(), SPELL_DH_REAP_DAMAGE, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
-            .TriggeringSpell = GetSpell()
+            .TriggeringSpell = GetSpell(),
+            .CustomArg = SoulshaperArgs{ .SoulFragments = DevourerSoulGathering::GetFragments(GetCaster(), GetSpellInfo()).size() }
         });
     }
 
@@ -2628,21 +2719,10 @@ class spell_dh_shattered_souls_devourer : public AuraScript
         spell_dh_shattered_souls_base_lesser::CreateFragments(eventInfo.GetActionTarget(), eventInfo.GetActor(), 1);
     }
 
-    static void HandleSoulsGathering(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
+    static void HandleSoulsGathering(AuraScript const&, AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo)
     {
         Unit* caster = eventInfo.GetActor();
-        float range = eventInfo.GetSpellInfo()->GetMaxRange();
-
-        std::vector<AreaTrigger*> soulFragments = caster->GetAreaTriggers(SPELL_DH_SOUL_FRAGMENT_DEVOURER);
-        Trinity::Containers::EraseIf(soulFragments, [caster, range](AreaTrigger const* at) { return !at->IsWithinDist(caster, range); });
-        if (soulFragments.empty())
-            return;
-
-        // Moment of Craving uses charges, spell mods with charges don't update the amount of passive auras so calculate it here
-        uint32 maxTargets = uint32(aurEff->GetSpellEffectInfo().CalcValue(caster));
-        if (soulFragments.size() > maxTargets)
-            soulFragments.resize(maxTargets);
-
+        std::vector<AreaTrigger*> soulFragments = DevourerSoulGathering::GetFragments(caster, eventInfo.GetSpellInfo());
         for (AreaTrigger* soulFragment : soulFragments)
         {
             caster->CastSpell(soulFragment->GetPosition(), SPELL_DH_CONSUME_SOUL_DEVOURER, CastSpellExtraArgsInit{
@@ -3864,6 +3944,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
         target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         target->RemoveAurasDueToSpell(SPELL_DH_EMPTINESS_BUFF);
+        target->RemoveAurasDueToSpell(SPELL_DH_IMPENDING_APOCALYPSE_BUFF);
         target->GetSpellHistory()->ResetCooldown(SPELL_DH_VOID_RAY_CHANNEL, true);
 
         if (target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL)
@@ -4401,6 +4482,72 @@ class spell_dh_otherworldly_focus : public SpellScript
     SpellEffectValue _reductionPerTarget = 0.0;
 };
 
+// 1227707 - Impending Apocalypse (attached to 1221162 - Collapsing Star)
+class spell_dh_impending_apocalypse : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_IMPENDING_APOCALYPSE_BUFF, SPELL_DH_VOID_METAMORPHOSIS_BUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_IMPENDING_APOCALYPSE_TALENT);
+    }
+
+    // Every Collapsing Star adds a stack for the following ones, lost when Void Metamorphosis ends.
+    // The stack comes 1.2 sec after the impact (SimulationCraft, 12.1).
+    void HandleAfterHit()
+    {
+        if (_stackAdded)
+            return;
+
+        _stackAdded = true;
+        Unit* caster = GetCaster();
+        caster->m_Events.AddEventAtOffset([caster]()
+        {
+            if (caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF))
+                caster->CastSpell(caster, SPELL_DH_IMPENDING_APOCALYPSE_BUFF, DevourerSouls::TriggerFlags);
+        }, 1200ms);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_impending_apocalypse::HandleAfterHit);
+    }
+
+    bool _stackAdded = false;
+};
+
+// 1238739 - Soulshaper (attached to 1225823 - Reap, 1245455 - Cull, 1225827 and 1279200 - Eradicate)
+class spell_dh_soulshaper : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_SOULSHAPER_TALENT, EFFECT_0 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_DH_SOULSHAPER_TALENT, EFFECT_0);
+    }
+
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        SoulshaperArgs const* args = std::any_cast<SoulshaperArgs>(&GetSpell()->m_customArg);
+        if (!args)
+            return;
+
+        if (AuraEffect const* soulshaper = GetCaster()->GetAuraEffect(SPELL_DH_SOULSHAPER_TALENT, EFFECT_0))
+            AddPct(pctMod, soulshaper->GetAmount() * args->SoulFragments);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_soulshaper::HandleDamage);
+    }
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -4410,6 +4557,8 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_burning_hatred);
     RegisterSpellScript(spell_dh_calcified_spikes);
     RegisterSpellScript(spell_dh_calcified_spikes_periodic);
+    RegisterSpellScript(spell_dh_chaos_brand);
+    RegisterSpellScript(spell_dh_chaos_brand_debuff);
     RegisterSpellScript(spell_dh_chaos_strike);
     RegisterSpellScript(spell_dh_chaos_strike_initial);
     RegisterSpellScript(spell_dh_chaos_theory);
@@ -4549,4 +4698,6 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_catastrophe);
     RegisterSpellScript(spell_dh_world_killer);
     RegisterSpellScript(spell_dh_otherworldly_focus);
+    RegisterSpellScript(spell_dh_impending_apocalypse);
+    RegisterSpellScript(spell_dh_soulshaper);
 }
