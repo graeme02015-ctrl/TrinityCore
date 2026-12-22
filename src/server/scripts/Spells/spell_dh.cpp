@@ -288,6 +288,8 @@ enum DemonHunterSpells
     SPELL_DH_VOIDSTEP                              = 1223157,
     SPELL_DH_VOID_METAMORPHOSIS_BUFF               = 1217607,
     SPELL_DH_VOID_RAY_DAMAGE                       = 1213649,
+    SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS         = 1214595,
+    SPELL_DH_WASTE_NOT_TALENT                      = 1223918,
     SPELL_DH_WAVE_OF_DEBILITATION_TALENT           = 452403,
     SPELL_DH_WAVE_OF_DEBILITATION_SLOW             = 453263,
     SPELL_DH_WINGS_OF_WRATH                        = 1266493
@@ -1688,7 +1690,7 @@ class spell_dh_fiery_brand : public SpellScript
     }
 };
 
-// 1240203 - Focused Ray (attached to 1213649 - Void Ray)
+// 1240203 - Focused Ray (attached to 1213649, 1214595 - Void Ray)
 class spell_dh_focused_ray : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -2591,9 +2593,22 @@ class spell_dh_shattered_souls_devourer : public AuraScript
             && ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER });
     }
 
-    static bool CheckProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& /*eventInfo*/)
+    static bool CheckProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
     {
-        return roll_chance(aurEff->GetAmount());
+        SpellEffectValue chance = aurEff->GetAmount();
+
+        // Void Ray: chance is shared between all targets hit by the pulse, increased by Waste Not
+        SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+        if (spellInfo && spellInfo->IsAffected(SPELLFAMILY_DEMON_HUNTER, { 0x0, 0x0, 0x0, 0x10 }))
+        {
+            if (AuraEffect const* wasteNot = eventInfo.GetActor()->GetAuraEffect(SPELL_DH_WASTE_NOT_TALENT, EFFECT_0))
+                AddPct(chance, wasteNot->GetAmount());
+
+            if (Spell const* procSpell = eventInfo.GetProcSpell())
+                chance /= std::max<int64>(procSpell->GetUnitTargetCountForEffect(EFFECT_0), 1);
+        }
+
+        return roll_chance(chance);
     }
 
     static bool CheckReapSoulGatheringProc(AuraScript const&, AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo)
@@ -2622,7 +2637,8 @@ class spell_dh_shattered_souls_devourer : public AuraScript
         if (soulFragments.empty())
             return;
 
-        uint32 maxTargets = aurEff->GetAmountAsInt();
+        // Moment of Craving uses charges, spell mods with charges don't update the amount of passive auras so calculate it here
+        uint32 maxTargets = uint32(aurEff->GetSpellEffectInfo().CalcValue(caster));
         if (soulFragments.size() > maxTargets)
             soulFragments.resize(maxTargets);
 
@@ -2655,17 +2671,31 @@ class spell_dh_shattered_souls_devourer : public AuraScript
 // 1223450 - Shattered Souls
 class spell_dh_shattered_souls_devourer_dummy : public SpellScript
 {
+    static constexpr std::size_t MaxSoulFragments = 10;
+
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER });
+        return ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER, SPELL_DH_CONSUME_SOUL_DEVOURER });
     }
 
     void HandleSoulFragment(SpellEffIndex /*effIndex*/) const
     {
-        GetCaster()->CastSpell(GetHitDest()->GetPosition(), SPELL_DH_SOUL_FRAGMENT_DEVOURER, CastSpellExtraArgsInit{
+        Unit* caster = GetCaster();
+        caster->CastSpell(GetHitDest()->GetPosition(), SPELL_DH_SOUL_FRAGMENT_DEVOURER, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
         });
+
+        // Only 10 fragments can exist at once, the oldest ones are consumed automatically to make room for new ones
+        std::vector<AreaTrigger*> soulFragments = caster->GetAreaTriggers(SPELL_DH_SOUL_FRAGMENT_DEVOURER);
+        for (std::size_t i = 0; i + MaxSoulFragments < soulFragments.size(); ++i)
+        {
+            caster->CastSpell(soulFragments[i]->GetPosition(), SPELL_DH_CONSUME_SOUL_DEVOURER, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+                .TriggeringSpell = GetSpell()
+            });
+            soulFragments[i]->Remove();
+        }
     }
 
     void Register() override
@@ -3361,16 +3391,20 @@ class spell_dh_void_ray : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_VOID_RAY_DAMAGE });
+        return ValidateSpellInfo({ SPELL_DH_VOID_RAY_DAMAGE, SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS });
     }
 
     void HandleEffectPeriodic(AuraEffect const* aurEff) const
     {
         if (Unit* caster = GetCaster())
-            caster->CastSpell(nullptr, SPELL_DH_VOID_RAY_DAMAGE, CastSpellExtraArgsInit{
+        {
+            // Void Metamorphosis has its own damage spell, stronger and without the Fury cost
+            uint32 damageSpellId = caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF) ? SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS : SPELL_DH_VOID_RAY_DAMAGE;
+            caster->CastSpell(nullptr, damageSpellId, CastSpellExtraArgsInit{
                 .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
                 .TriggeringAura = aurEff
             });
+        }
     }
 
     void Register() override
@@ -3419,6 +3453,7 @@ enum DemonHunterDevourerSpells
 {
     SPELL_DH_DEVOURER_CONSUME_SOUL_ENERGIZE        = 1223628,
     SPELL_DH_DEVOURER_REAP                         = 1226019,
+    SPELL_DH_DEVOUR_ENERGIZE                       = 1288123,
     SPELL_DH_VOID_METAMORPHOSIS_TALENT             = 471306,
     SPELL_DH_VOID_METAMORPHOSIS_STACKS             = 1225789,
     SPELL_DH_VOID_METAMORPHOSIS_CAST               = 1217605,
@@ -3612,11 +3647,15 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         }
     }
 
-    bool IsDrainReduced(Unit const* target) const
+    static bool IsUsingVoidRayOrCollapsingStar(Unit const* target)
     {
-        return !target->IsInCombat()
-            || target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL
+        return target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL
             || target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR);
+    }
+
+    static bool IsDrainReduced(Unit const* target)
+    {
+        return !target->IsInCombat() || IsUsingVoidRayOrCollapsingStar(target);
     }
 
     // Fury drain fitted from combat logs (SimulationCraft, 12.1): 15 + 1.4 * e^(0.0775 * seconds) Fury per second,
@@ -3632,10 +3671,14 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
 
     static constexpr int32 FuryPerDrainTick = 2;
 
+    // Share of the retail drain rate that is used, 1.0 is retail
+    static constexpr double DrainRateMultiplier = 1.0;
+
     void ScheduleDrain(Unit* target)
     {
         Milliseconds delay = Milliseconds(int64(1000.0 * FuryPerDrainTick / GetDrainPerSecond(target)));
         delay = std::clamp(delay, 50ms, 1000ms);
+        delay = Milliseconds(int64(delay.count() / DrainRateMultiplier));
 
         uint32 generation = _generation;
         target->m_Events.AddEventAtOffset([target, generation]()
@@ -3657,9 +3700,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->ModifyPower(POWER_FURY, -FuryPerDrainTick);
 
         // Void Ray and Collapsing Star finish before the form ends
-        if (target->GetPower(POWER_FURY) <= 0
-            && target->GetChannelSpellId() != SPELL_DH_VOID_RAY_CHANNEL
-            && !target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
+        if (target->GetPower(POWER_FURY) <= 0 && !IsUsingVoidRayOrCollapsingStar(target))
         {
             Remove();
             return;
@@ -3668,9 +3709,12 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         ScheduleDrain(target);
     }
 
-    // The drain speeds up with every second spent in the form
+    // The drain speeds up with every second spent in the form, except while channeling Void Ray or casting Collapsing Star
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
+        if (IsUsingVoidRayOrCollapsingStar(GetTarget()))
+            return;
+
         ++_drainSeconds;
     }
 
@@ -3756,14 +3800,19 @@ class spell_dh_devour : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_DEVOURER_REAP })
+        return ValidateSpellInfo({ SPELL_DH_DEVOURER_REAP, SPELL_DH_DEVOUR_ENERGIZE })
             && ValidateSpellEffect({ { SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13 } });
     }
 
-    // Void Metamorphosis effect 13: Devour reduces the recharge of Reap by 1 sec
     void HandleAfterCast() const
     {
         Unit* caster = GetCaster();
+        caster->CastSpell(caster, SPELL_DH_DEVOUR_ENERGIZE, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+
+        // Void Metamorphosis effect 13: Devour reduces the recharge of Reap by 1 sec
         AuraEffect const* reduction = caster->GetAuraEffect(SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13);
         if (!reduction)
             return;
