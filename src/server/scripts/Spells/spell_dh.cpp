@@ -2671,17 +2671,31 @@ class spell_dh_shattered_souls_devourer : public AuraScript
 // 1223450 - Shattered Souls
 class spell_dh_shattered_souls_devourer_dummy : public SpellScript
 {
+    static constexpr std::size_t MaxSoulFragments = 10;
+
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER });
+        return ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER, SPELL_DH_CONSUME_SOUL_DEVOURER });
     }
 
     void HandleSoulFragment(SpellEffIndex /*effIndex*/) const
     {
-        GetCaster()->CastSpell(GetHitDest()->GetPosition(), SPELL_DH_SOUL_FRAGMENT_DEVOURER, CastSpellExtraArgsInit{
+        Unit* caster = GetCaster();
+        caster->CastSpell(GetHitDest()->GetPosition(), SPELL_DH_SOUL_FRAGMENT_DEVOURER, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
         });
+
+        // Only 10 fragments can exist at once, the oldest ones are consumed automatically to make room for new ones
+        std::vector<AreaTrigger*> soulFragments = caster->GetAreaTriggers(SPELL_DH_SOUL_FRAGMENT_DEVOURER);
+        for (std::size_t i = 0; i + MaxSoulFragments < soulFragments.size(); ++i)
+        {
+            caster->CastSpell(soulFragments[i]->GetPosition(), SPELL_DH_CONSUME_SOUL_DEVOURER, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+                .TriggeringSpell = GetSpell()
+            });
+            soulFragments[i]->Remove();
+        }
     }
 
     void Register() override
