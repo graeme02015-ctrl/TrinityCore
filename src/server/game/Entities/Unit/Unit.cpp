@@ -599,6 +599,11 @@ void Unit::AtEndOfEncounter(EncounterType type)
 
         return false;
     }, true);
+
+    GetSpellHistory()->ResetCharges([](uint32 chargeCategoryId)
+    {
+        return sSpellCategoryStore.AssertEntry(chargeCategoryId)->GetFlags().HasFlag(SpellCategoryFlags::ResetChargesUponEndingEncounter);
+    });
 }
 
 void Unit::UpdateSplineMovement(uint32 t_diff)
@@ -8450,7 +8455,9 @@ MountCapabilityEntry const* Unit::GetMountCapability(uint32 mountType) const
         {
             if (mountCapability->Flags & MOUNT_CAPABILITY_FLAG_GROUND && !(mountFlags.HasFlag(AreaMountFlags::AllowGroundMounts)))
                 continue;
-            if (mountCapability->Flags & MOUNT_CAPABILITY_FLAG_FLYING && !(mountFlags.HasFlag(AreaMountFlags::AllowFlyingMounts)))
+            // Allow flying everywhere for players (private server - area flags incomplete in DB2)
+            if (mountCapability->Flags & MOUNT_CAPABILITY_FLAG_FLYING && !(mountFlags.HasFlag(AreaMountFlags::AllowFlyingMounts))
+                && GetTypeId() != TYPEID_PLAYER)
                 continue;
             if (mountCapability->Flags & MOUNT_CAPABILITY_FLAG_FLOAT && !(mountFlags.HasFlag(AreaMountFlags::AllowSurfaceSwimmingMounts)))
                 continue;

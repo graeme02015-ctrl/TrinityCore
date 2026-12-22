@@ -105,6 +105,7 @@
 #include "WaypointManager.h"
 #include "WeatherMgr.h"
 #include "WhoListStorage.h"
+#include "WarbandGroupMgr.h"
 #include "WorldSession.h"
 #include "WorldStateMgr.h"
 #include <zlib.h>
@@ -1209,8 +1210,11 @@ void World::LoadConfigSettings(bool reload)
 
     _gameRules =
     {
+        { .Rule = ::GameRule::PremadeGroupFinderStyle, .Value = 1 },
+        { .Rule = ::GameRule::GroupFinderCapabilities, .Value = -1 },
         { .Rule = ::GameRule::TransmogEnabled, .Value = true },
-        { .Rule = ::GameRule::HousingEnabled, .Value = true }
+        { .Rule = ::GameRule::HousingEnabled, .Value = true },
+        { .Rule = ::GameRule::AutoLearnPetSpells, .Value = true }
     };
 
     if (reload)
@@ -2176,6 +2180,7 @@ void World::Update(uint32 diff)
     time_t currentGameTime = GameTime::GetGameTime();
 
     sWorldUpdateTime.UpdateWithDiff(diff);
+    WarbandGroupMgr::Update(diff);
 
     ///- Update the different timers
     for (int i = 0; i < WUPDATE_COUNT; ++i)
