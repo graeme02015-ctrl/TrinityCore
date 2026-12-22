@@ -3615,7 +3615,8 @@ namespace DevourerSouls
         {
             if (!unit->HasAura(SPELL_DH_COLLAPSING_STAR_READY))
                 unit->CastSpell(unit, SPELL_DH_COLLAPSING_STAR_READY, TriggerFlags);
-            if (hasReadyAura && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
+            // Not while it is being cast, see spell_dh_collapsing_star::OnPrecast
+            if (hasReadyAura && !unit->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR) && !unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
                 unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
         }
         else
@@ -3978,6 +3979,28 @@ class spell_dh_collapsing_star : public SpellScript
     {
         return ValidateSpellInfo({ SPELL_DH_COLLAPSING_STAR_DAMAGE, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY,
             SPELL_DH_DARK_MATTER_BUFF, SPELL_DH_METEOR_SHOWER_DEVOURER });
+    }
+
+    // Collapsing Star shares its button with Void Metamorphosis, which needs 1213809. Without it the client doesn't let the
+    // button be pressed again during the cast. Such a press would be queued, fail once the fragments are spent and leave
+    // the player with a global cooldown for nothing.
+    void OnPrecast() override
+    {
+        Unit* caster = GetCaster();
+        caster->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
+        ScheduleReadyUpdate(caster);
+    }
+
+    // Makes the button usable again if the cast is interrupted
+    static void ScheduleReadyUpdate(Unit* caster)
+    {
+        caster->m_Events.AddEventAtOffset([caster]()
+        {
+            if (caster->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
+                ScheduleReadyUpdate(caster);
+            else if (caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF))
+                DevourerSouls::UpdateCollapsingStarReady(caster);
+        }, 100ms);
     }
 
     void HandleAfterCast() const
