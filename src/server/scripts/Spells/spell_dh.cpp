@@ -289,6 +289,7 @@ enum DemonHunterSpells
     SPELL_DH_VOID_METAMORPHOSIS_BUFF               = 1217607,
     SPELL_DH_VOID_RAY_DAMAGE                       = 1213649,
     SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS         = 1214595,
+    SPELL_DH_WASTE_NOT_TALENT                      = 1223918,
     SPELL_DH_WAVE_OF_DEBILITATION_TALENT           = 452403,
     SPELL_DH_WAVE_OF_DEBILITATION_SLOW             = 453263,
     SPELL_DH_WINGS_OF_WRATH                        = 1266493
@@ -2592,9 +2593,22 @@ class spell_dh_shattered_souls_devourer : public AuraScript
             && ValidateSpellInfo({ SPELL_DH_SOUL_FRAGMENT_DEVOURER });
     }
 
-    static bool CheckProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& /*eventInfo*/)
+    static bool CheckProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
     {
-        return roll_chance(aurEff->GetAmount());
+        SpellEffectValue chance = aurEff->GetAmount();
+
+        // Void Ray: chance is shared between all targets hit by the pulse, increased by Waste Not
+        SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+        if (spellInfo && spellInfo->IsAffected(SPELLFAMILY_DEMON_HUNTER, { 0x0, 0x0, 0x0, 0x10 }))
+        {
+            if (AuraEffect const* wasteNot = eventInfo.GetActor()->GetAuraEffect(SPELL_DH_WASTE_NOT_TALENT, EFFECT_0))
+                AddPct(chance, wasteNot->GetAmount());
+
+            if (Spell const* procSpell = eventInfo.GetProcSpell())
+                chance /= std::max<int64>(procSpell->GetUnitTargetCountForEffect(EFFECT_0), 1);
+        }
+
+        return roll_chance(chance);
     }
 
     static bool CheckReapSoulGatheringProc(AuraScript const&, AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo)
@@ -2623,7 +2637,8 @@ class spell_dh_shattered_souls_devourer : public AuraScript
         if (soulFragments.empty())
             return;
 
-        uint32 maxTargets = aurEff->GetAmountAsInt();
+        // Moment of Craving uses charges, spell mods with charges don't update the amount of passive auras so calculate it here
+        uint32 maxTargets = uint32(aurEff->GetSpellEffectInfo().CalcValue(caster));
         if (soulFragments.size() > maxTargets)
             soulFragments.resize(maxTargets);
 
