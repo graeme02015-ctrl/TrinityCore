@@ -3206,6 +3206,8 @@ struct OverrideSpellDataEntry
     std::array<int32, MAX_OVERRIDE_SPELL> Spells;
     int32 PlayerActionBarFileDataID;
     int32 Flags;
+
+    bool HasFlag(OverrideSpellDataFlags flag) const { return EnumFlag(static_cast<OverrideSpellDataFlags>(Flags)).HasFlag(flag); }
 };
 
 struct ParagonReputationEntry
@@ -5084,7 +5086,7 @@ struct VehicleSeatEntry
     inline bool CanEnterOrExit() const { return HasFlag(VehicleSeatFlags(VEHICLE_SEAT_FLAG_CAN_ENTER_OR_EXIT | VEHICLE_SEAT_FLAG_CAN_CONTROL | VEHICLE_SEAT_FLAG_SHOULD_USE_VEH_SEAT_EXIT_ANIM_ON_VOLUNTARY_EXIT)); }
     inline bool CanSwitchFromSeat() const { return HasFlag(VEHICLE_SEAT_FLAG_CAN_SWITCH); }
     inline bool IsUsableByOverride() const {
-        return HasFlag(VehicleSeatFlags(VEHICLE_SEAT_FLAG_UNCONTROLLED | VEHICLE_SEAT_FLAG_UNK18))
+        return HasFlag(VehicleSeatFlags(VEHICLE_SEAT_FLAG_PASSENGER_MAY_SHAPESHIFT | VEHICLE_SEAT_FLAG_UNK18))
             || HasFlag(VehicleSeatFlagsB(VEHICLE_SEAT_FLAG_B_USABLE_FORCED | VEHICLE_SEAT_FLAG_B_USABLE_FORCED_2 |
                 VEHICLE_SEAT_FLAG_B_USABLE_FORCED_3 | VEHICLE_SEAT_FLAG_B_USABLE_FORCED_4));
     }
@@ -5128,6 +5130,21 @@ struct WarbandSceneEntry
     int32 DefaultScenePriority;
 
     EnumFlag<WarbandSceneFlags> GetFlags() const { return static_cast<WarbandSceneFlags>(Flags); }
+};
+
+struct WarbandScenePlacementEntry
+{
+    DBCPosition3D Position;
+    uint32 ID;
+    uint32 WarbandSceneID;
+    int32 SlotType;
+    float Rotation;
+    float Scale;
+    uint32 Unknown1100_1;
+    uint32 Unknown1100_2;
+    int32 Unknown1200_1;
+    int32 SlotID;
+    int32 Unknown1200_2;
 };
 
 struct WMOAreaTableEntry
