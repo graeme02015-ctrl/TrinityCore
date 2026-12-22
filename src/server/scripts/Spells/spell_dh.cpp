@@ -3617,11 +3617,15 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         }
     }
 
-    bool IsDrainReduced(Unit const* target) const
+    static bool IsUsingVoidRayOrCollapsingStar(Unit const* target)
     {
-        return !target->IsInCombat()
-            || target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL
+        return target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL
             || target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR);
+    }
+
+    static bool IsDrainReduced(Unit const* target)
+    {
+        return !target->IsInCombat() || IsUsingVoidRayOrCollapsingStar(target);
     }
 
     // Fury drain fitted from combat logs (SimulationCraft, 12.1): 15 + 1.4 * e^(0.0775 * seconds) Fury per second,
@@ -3637,8 +3641,8 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
 
     static constexpr int32 FuryPerDrainTick = 2;
 
-    // Custom: share of the retail drain rate that is used, 1.0 is retail
-    static constexpr double DrainRateMultiplier = 0.5;
+    // Share of the retail drain rate that is used, 1.0 is retail
+    static constexpr double DrainRateMultiplier = 1.0;
 
     void ScheduleDrain(Unit* target)
     {
@@ -3666,9 +3670,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->ModifyPower(POWER_FURY, -FuryPerDrainTick);
 
         // Void Ray and Collapsing Star finish before the form ends
-        if (target->GetPower(POWER_FURY) <= 0
-            && target->GetChannelSpellId() != SPELL_DH_VOID_RAY_CHANNEL
-            && !target->FindCurrentSpellBySpellId(SPELL_DH_COLLAPSING_STAR))
+        if (target->GetPower(POWER_FURY) <= 0 && !IsUsingVoidRayOrCollapsingStar(target))
         {
             Remove();
             return;
@@ -3677,9 +3679,12 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         ScheduleDrain(target);
     }
 
-    // The drain speeds up with every second spent in the form
+    // The drain speeds up with every second spent in the form, except while channeling Void Ray or casting Collapsing Star
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
     {
+        if (IsUsingVoidRayOrCollapsingStar(GetTarget()))
+            return;
+
         ++_drainSeconds;
     }
 
