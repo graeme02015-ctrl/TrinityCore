@@ -13835,6 +13835,48 @@ void Player::ApplyEnchantment(Item* item, EnchantmentSlot slot, bool apply, bool
                             ApplyRatingMod(CR_VERSATILITY_DAMAGE_TAKEN, enchant_amount, apply);
                             TC_LOG_DEBUG("entities.player.items", "+ {} VERSATILITY", enchant_amount);
                             break;
+                        case ITEM_MOD_CR_SPEED:
+                            ApplyRatingMod(CR_SPEED, enchant_amount, apply);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} SPEED", enchant_amount);
+                            break;
+                        case ITEM_MOD_CR_LIFESTEAL:
+                            ApplyRatingMod(CR_LIFESTEAL, enchant_amount, apply);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} LIFESTEAL", enchant_amount);
+                            break;
+                        case ITEM_MOD_CR_AVOIDANCE:
+                            ApplyRatingMod(CR_AVOIDANCE, enchant_amount, apply);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} AVOIDANCE", enchant_amount);
+                            break;
+                        case ITEM_MOD_AGI_STR_INT:
+                            HandleStatFlatModifier(UNIT_MOD_STAT_AGILITY, TOTAL_VALUE, float(enchant_amount), apply);
+                            HandleStatFlatModifier(UNIT_MOD_STAT_STRENGTH, TOTAL_VALUE, float(enchant_amount), apply);
+                            HandleStatFlatModifier(UNIT_MOD_STAT_INTELLECT, TOTAL_VALUE, float(enchant_amount), apply);
+                            UpdateStatBuffMod(STAT_AGILITY);
+                            UpdateStatBuffMod(STAT_STRENGTH);
+                            UpdateStatBuffMod(STAT_INTELLECT);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} AGI_STR_INT", enchant_amount);
+                            break;
+                        case ITEM_MOD_AGI_STR:
+                            HandleStatFlatModifier(UNIT_MOD_STAT_AGILITY, TOTAL_VALUE, float(enchant_amount), apply);
+                            HandleStatFlatModifier(UNIT_MOD_STAT_STRENGTH, TOTAL_VALUE, float(enchant_amount), apply);
+                            UpdateStatBuffMod(STAT_AGILITY);
+                            UpdateStatBuffMod(STAT_STRENGTH);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} AGI_STR", enchant_amount);
+                            break;
+                        case ITEM_MOD_AGI_INT:
+                            HandleStatFlatModifier(UNIT_MOD_STAT_AGILITY, TOTAL_VALUE, float(enchant_amount), apply);
+                            HandleStatFlatModifier(UNIT_MOD_STAT_INTELLECT, TOTAL_VALUE, float(enchant_amount), apply);
+                            UpdateStatBuffMod(STAT_AGILITY);
+                            UpdateStatBuffMod(STAT_INTELLECT);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} AGI_INT", enchant_amount);
+                            break;
+                        case ITEM_MOD_STR_INT:
+                            HandleStatFlatModifier(UNIT_MOD_STAT_STRENGTH, TOTAL_VALUE, float(enchant_amount), apply);
+                            HandleStatFlatModifier(UNIT_MOD_STAT_INTELLECT, TOTAL_VALUE, float(enchant_amount), apply);
+                            UpdateStatBuffMod(STAT_STRENGTH);
+                            UpdateStatBuffMod(STAT_INTELLECT);
+                            TC_LOG_DEBUG("entities.player.items", "+ {} STR_INT", enchant_amount);
+                            break;
                         default:
                             break;
                     }
