@@ -25,6 +25,7 @@
 #include "AreaTriggerAI.h"
 #include "Containers.h"
 #include "DB2Stores.h"
+#include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
 #include "ScriptMgr.h"
@@ -3553,6 +3554,130 @@ namespace DevourerSouls
     }
 }
 
+/*
+ * Annihilator hero talents (Devourer side).
+ * Based on Teddy's old "DH fixes" custom scripts ("Stefal WoW Project"), reworked
+ * against 12.1.7.71586 spell data: Voidfall is built with 1256301 and, once it
+ * has 3 stacks, spent with 1256302 by Reap, Cull and Eradicate.
+ */
+enum DemonHunterAnnihilatorSpells
+{
+    SPELL_DH_CATASTROPHE_DOT_DEVOURER              = 1256676,
+    SPELL_DH_CATASTROPHE_TALENT                    = 1253769,
+    SPELL_DH_DARK_MATTER_BUFF                      = 1256308,
+    SPELL_DH_DARK_MATTER_TALENT                    = 1256307,
+    SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF              = 1265768,
+    SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF          = 1264087,
+    SPELL_DH_DOOMSAYER_TALENT                      = 1253676,
+    SPELL_DH_FINAL_HOUR_BUFF                       = 1256322,
+    SPELL_DH_FINAL_HOUR_TALENT                     = 1253805,
+    SPELL_DH_MASS_ACCELERATION_TALENT              = 1256295,
+    SPELL_DH_METEOR_SHOWER_DEVOURER                = 1264126,
+    SPELL_DH_METEORIC_FALL_TALENT                  = 1253391,
+    SPELL_DH_METEORIC_RISE_TALENT                  = 1253377,
+    SPELL_DH_OTHERWORLDLY_FOCUS_TALENT             = 1253817,
+    SPELL_DH_VOIDFALL_BUILDING                     = 1256301,
+    SPELL_DH_VOIDFALL_METEOR_DEVOURER              = 1256304,
+    SPELL_DH_VOIDFALL_SPENDING                     = 1256302,
+    SPELL_DH_VOIDFALL_TALENT                       = 1253304,
+    SPELL_DH_WORLD_KILLER_METEOR_DEVOURER          = 1256618,
+    SPELL_DH_WORLD_KILLER_TALENT                   = 1256353
+};
+
+namespace Annihilator
+{
+    // Full building stacks turn into the same number of spending stacks
+    void AddBuildingStacks(Unit* unit, int32 stacks)
+    {
+        int32 maxStacks = sSpellMgr->AssertSpellInfo(SPELL_DH_VOIDFALL_BUILDING, DIFFICULTY_NONE)->StackAmount;
+        if (DevourerSouls::GetStacks(unit, SPELL_DH_VOIDFALL_BUILDING) + stacks < maxStacks)
+        {
+            DevourerSouls::AddStacks(unit, SPELL_DH_VOIDFALL_BUILDING, stacks);
+            return;
+        }
+
+        unit->RemoveAurasDueToSpell(SPELL_DH_VOIDFALL_BUILDING);
+        DevourerSouls::AddStacks(unit, SPELL_DH_VOIDFALL_SPENDING, maxStacks - DevourerSouls::GetStacks(unit, SPELL_DH_VOIDFALL_SPENDING));
+    }
+
+    // Drops meteors on the target, each one after the previous has landed if staggered
+    void FireMeteors(Unit* caster, Unit* target, int32 count, bool lastIsWorldKiller, bool staggered)
+    {
+        Milliseconds interval = staggered
+            ? Milliseconds(int64(sSpellMgr->AssertSpellInfo(SPELL_DH_VOIDFALL_METEOR_DEVOURER, DIFFICULTY_NONE)->Speed * 1000.0f)) : 0ms;
+
+        for (int32 i = 0; i < count; ++i)
+        {
+            uint32 meteor = lastIsWorldKiller && i == count - 1 ? SPELL_DH_WORLD_KILLER_METEOR_DEVOURER : SPELL_DH_VOIDFALL_METEOR_DEVOURER;
+            if (!i || !staggered)
+            {
+                caster->CastSpell(target, meteor, DevourerSouls::TriggerFlags);
+                continue;
+            }
+
+            caster->m_Events.AddEventAtOffset([caster, targetGuid = target->GetGUID(), meteor]()
+            {
+                if (Unit* meteorTarget = ObjectAccessor::GetUnit(*caster, targetGuid))
+                    caster->CastSpell(meteorTarget, meteor, DevourerSouls::TriggerFlags);
+            }, interval * i);
+        }
+    }
+
+    // Reap, Cull and Eradicate: one meteor per cast, or all of them at once with Meteoric Fall.
+    // The meteor that uses up the last stack is World Killer.
+    void SpendVoidfall(Unit* caster, Unit* target)
+    {
+        Aura* spending = caster->GetAura(SPELL_DH_VOIDFALL_SPENDING);
+        if (!spending)
+            return;
+
+        int32 stacks = spending->GetStackAmount();
+        int32 meteors = caster->HasAura(SPELL_DH_METEORIC_FALL_TALENT) ? stacks : 1;
+        spending->ModStackAmount(-meteors);
+
+        FireMeteors(caster, target, meteors, meteors == stacks && caster->HasAura(SPELL_DH_WORLD_KILLER_TALENT), true);
+
+        if (caster->HasAura(SPELL_DH_FINAL_HOUR_TALENT))
+            DevourerSouls::AddStacks(caster, SPELL_DH_FINAL_HOUR_BUFF, meteors);
+    }
+
+    void HandleEnterVoidMetamorphosis(Unit* unit)
+    {
+        if (AuraEffect const* massAcceleration = unit->GetAuraEffect(SPELL_DH_MASS_ACCELERATION_TALENT, EFFECT_0))
+        {
+            AddBuildingStacks(unit, massAcceleration->GetAmountAsInt());
+            unit->GetSpellHistory()->RestoreCharge(sSpellMgr->AssertSpellInfo(SPELL_DH_DEVOURER_REAP, DIFFICULTY_NONE)->ChargeCategoryId);
+        }
+
+        if (unit->HasAura(SPELL_DH_DARK_MATTER_TALENT))
+            unit->CastSpell(unit, SPELL_DH_DARK_MATTER_BUFF, DevourerSouls::TriggerFlags);
+    }
+
+    // The first Collapsing Star after entering Void Metamorphosis calls down 12 meteors over 6 sec
+    void TryMeteorShower(Unit* caster, Unit* target)
+    {
+        AuraEffect const* darkMatter = caster->GetAuraEffect(SPELL_DH_DARK_MATTER_TALENT, EFFECT_0);
+        if (!darkMatter || !caster->HasAura(SPELL_DH_DARK_MATTER_BUFF))
+            return;
+
+        caster->RemoveAurasDueToSpell(SPELL_DH_DARK_MATTER_BUFF);
+
+        // Scattered, but always close enough for the 6 yd explosion to reach the center
+        static constexpr float Scatter = 5.0f;
+        Position center = target->GetPosition();
+        for (int32 i = 0; i < darkMatter->GetAmountAsInt(); ++i)
+        {
+            float angle = frand(0.0f, float(2 * M_PI));
+            float dist = frand(0.0f, Scatter);
+            Position dest(center.GetPositionX() + dist * std::cos(angle), center.GetPositionY() + dist * std::sin(angle), center.GetPositionZ());
+            caster->m_Events.AddEventAtOffset([caster, dest]()
+            {
+                caster->CastSpell(dest, SPELL_DH_METEOR_SHOWER_DEVOURER, DevourerSouls::TriggerFlags);
+            }, 500ms * i);
+        }
+    }
+}
+
 // 1223628 - Consume Soul (Devourer, every consumed Soul Fragment ends here)
 class spell_dh_devourer_soul_consumed : public SpellScript
 {
@@ -3624,7 +3749,8 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY,
-            SPELL_DH_EMPTINESS_BUFF, SPELL_DH_ROLLING_TORMENT_BUFF, SPELL_DH_VOID_RAY_CHANNEL, SPELL_DH_COLLAPSING_STAR });
+            SPELL_DH_EMPTINESS_BUFF, SPELL_DH_ROLLING_TORMENT_BUFF, SPELL_DH_VOID_RAY_CHANNEL, SPELL_DH_COLLAPSING_STAR,
+            SPELL_DH_VOIDFALL_BUILDING, SPELL_DH_VOIDFALL_SPENDING, SPELL_DH_DARK_MATTER_BUFF, SPELL_DH_DEVOURER_REAP });
     }
 
     void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
@@ -3645,6 +3771,8 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
             DevourerSouls::UpdateCollapsingStarReady(target);
             DevourerSouls::SpawnFragments(target, target, midnight->GetAmountAsInt());
         }
+
+        Annihilator::HandleEnterVoidMetamorphosis(target);
     }
 
     static bool IsUsingVoidRayOrCollapsingStar(Unit const* target)
@@ -3767,17 +3895,21 @@ class spell_dh_collapsing_star : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_COLLAPSING_STAR_DAMAGE, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY });
+        return ValidateSpellInfo({ SPELL_DH_COLLAPSING_STAR_DAMAGE, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY,
+            SPELL_DH_DARK_MATTER_BUFF, SPELL_DH_METEOR_SHOWER_DEVOURER });
     }
 
     void HandleAfterCast() const
     {
         Unit* caster = GetCaster();
         if (Unit* target = GetExplTargetUnit())
+        {
             caster->CastSpell(target, SPELL_DH_COLLAPSING_STAR_DAMAGE, CastSpellExtraArgsInit{
                 .TriggerFlags = DevourerSouls::TriggerFlags,
                 .TriggeringSpell = GetSpell()
             });
+            Annihilator::TryMeteorShower(caster, target);
+        }
 
         if (Aura* stacks = caster->GetAura(SPELL_DH_COLLAPSING_STAR_STACKS))
             stacks->ModStackAmount(-DevourerSouls::GetCollapsingStarCost(caster));
@@ -3929,6 +4061,346 @@ class spell_dh_midnight_crit_scaling : public AuraScript
     }
 };
 
+// 473662 - Consume
+// 1217610 - Devour
+class spell_dh_voidfall_builder : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_BUILDING, SPELL_DH_VOIDFALL_SPENDING })
+            && ValidateSpellEffect({ { SPELL_DH_VOIDFALL_TALENT, EFFECT_2 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_VOIDFALL_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        Aura const* voidfall = caster->GetAura(SPELL_DH_VOIDFALL_TALENT);
+        // No new stacks while the current ones are being spent
+        if (!voidfall || !voidfall->HasEffect(EFFECT_0) || !voidfall->HasEffect(EFFECT_2) || caster->HasAura(SPELL_DH_VOIDFALL_SPENDING))
+            return;
+
+        if (roll_chance(voidfall->GetEffect(EFFECT_2)->GetAmount()))
+            Annihilator::AddBuildingStacks(caster, voidfall->GetEffect(EFFECT_0)->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_voidfall_builder::HandleAfterCast);
+    }
+};
+
+// 1225826 - Eradicate
+// 1226019 - Reap
+// 1245453 - Cull
+class spell_dh_voidfall_spender : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_SPENDING, SPELL_DH_VOIDFALL_METEOR_DEVOURER, SPELL_DH_WORLD_KILLER_METEOR_DEVOURER, SPELL_DH_FINAL_HOUR_BUFF });
+    }
+
+    void HandleAfterCast() const
+    {
+        if (Unit* target = GetExplTargetUnit())
+            Annihilator::SpendVoidfall(GetCaster(), target);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_voidfall_spender::HandleAfterCast);
+    }
+};
+
+// 1253377 - Meteoric Rise (attached to 473728 - Void Ray)
+class spell_dh_meteoric_rise : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_BUILDING, SPELL_DH_VOIDFALL_SPENDING })
+            && ValidateSpellEffect({ { SPELL_DH_METEORIC_RISE_TALENT, EFFECT_2 } });
+    }
+
+    bool Load() override
+    {
+        return GetUnitOwner()->HasAura(SPELL_DH_METEORIC_RISE_TALENT);
+    }
+
+    void HandleAfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE)
+            return;
+
+        Unit* target = GetTarget();
+        if (AuraEffect const* meteoricRise = target->GetAuraEffect(SPELL_DH_METEORIC_RISE_TALENT, EFFECT_2))
+            Annihilator::AddBuildingStacks(target, meteoricRise->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_meteoric_rise::HandleAfterRemove, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 1253676 - Doomsayer (Void Ray calls down 3 meteors, once per fight: before combat or in its first 10 sec)
+class spell_dh_doomsayer : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    void UpdateBuffs(bool enteredCombat) const
+    {
+        Unit* unit = GetUnitOwner();
+        if (unit->IsInCombat())
+        {
+            unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+            if (!enteredCombat || !IsAvailable(unit))
+                return;
+
+            int32 duration = sSpellMgr->AssertSpellInfo(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, DIFFICULTY_NONE)->GetDuration();
+            unit->CastSpell(unit, SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, CastSpellExtraArgsInit{
+                .TriggerFlags = DevourerSouls::TriggerFlags,
+                .SpellValueOverrides = { { SPELLVALUE_DURATION, duration * GetEffect(EFFECT_1)->GetAmountAsInt() } }
+            });
+        }
+        else
+        {
+            unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
+            if (IsAvailable(unit))
+                unit->CastSpell(unit, SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF, DevourerSouls::TriggerFlags);
+        }
+    }
+
+    // Combat state changes are announced while iterating auras, so don't remove any until that is over
+    static void ScheduleUpdate(Unit* unit, bool enteredCombat)
+    {
+        unit->m_Events.AddEventAtOffset([unit, enteredCombat]()
+        {
+            if (Aura const* talent = unit->GetAura(SPELL_DH_DOOMSAYER_TALENT))
+                if (spell_dh_doomsayer const* script = talent->GetScript<spell_dh_doomsayer>())
+                    script->UpdateBuffs(enteredCombat);
+        }, 0ms);
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        ScheduleUpdate(GetTarget(), false);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        GetTarget()->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
+        GetTarget()->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+    }
+
+    void HandleEnterLeaveCombat(bool isNowInCombat)
+    {
+        if (!isNowInCombat)
+            _used = false;
+
+        ScheduleUpdate(GetTarget(), isNowInCombat);
+    }
+
+    bool IsAvailable(Unit const* unit) const
+    {
+        Player const* player = unit->ToPlayer();
+        return !_used && player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer;
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_doomsayer::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_doomsayer::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_doomsayer::HandleEnterLeaveCombat);
+    }
+
+    bool _used = false;
+
+public:
+    // Out of combat the buff itself can be missing (it does not survive death), the talent still works
+    bool TryConsume(Unit* unit)
+    {
+        if (!unit->HasAura(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF) && !unit->HasAura(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF)
+            && (unit->IsInCombat() || !IsAvailable(unit)))
+            return false;
+
+        _used = true;
+        unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
+        unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+        return true;
+    }
+};
+
+// 1253676 - Doomsayer (attached to 473728 - Void Ray)
+class spell_dh_doomsayer_void_ray : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_METEOR_DEVOURER, SPELL_DH_WORLD_KILLER_METEOR_DEVOURER })
+            && ValidateSpellEffect({ { SPELL_DH_DOOMSAYER_TALENT, EFFECT_0 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->IsPlayer() && GetCaster()->HasAura(SPELL_DH_DOOMSAYER_TALENT);
+    }
+
+    // Void Ray is a frontal channel without a target of its own
+    Unit* GetMeteorTarget() const
+    {
+        Player* caster = GetCaster()->ToPlayer();
+        for (Unit* target : { GetExplTargetUnit(), caster->GetSelectedUnit(), caster->GetVictim() })
+            if (target && caster->IsValidAttackTarget(target) && caster->IsWithinCombatRange(target, GetSpellInfo()->GetMaxRange()))
+                return target;
+
+        return nullptr;
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetMeteorTarget();
+        AuraEffect const* doomsayer = caster->GetAuraEffect(SPELL_DH_DOOMSAYER_TALENT, EFFECT_0);
+        if (!target || !doomsayer)
+            return;
+
+        spell_dh_doomsayer* script = doomsayer->GetBase()->GetScript<spell_dh_doomsayer>();
+        if (script && script->TryConsume(caster))
+            Annihilator::FireMeteors(caster, target, doomsayer->GetAmountAsInt(), caster->HasAura(SPELL_DH_WORLD_KILLER_TALENT), false);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_doomsayer_void_ray::HandleAfterCast);
+    }
+};
+
+// 1256308 - Dark Matter
+// 1264087 - Doomsayer
+// 1265768 - Doomsayer
+class spell_dh_annihilator_consumed_by_script : public AuraScript
+{
+    // These have a proc charge that any harmful spell would use up, the spells they empower remove them instead
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& /*eventInfo*/)
+    {
+        return false;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_annihilator_consumed_by_script::CheckProc);
+    }
+};
+
+// 1253769 - Catastrophe (attached to 1256305 - Voidfall Meteor, 1256619 - World Killer and 1264129 - Meteor Shower)
+class spell_dh_catastrophe : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_CATASTROPHE_TALENT, EFFECT_0 }, { SPELL_DH_CATASTROPHE_DOT_DEVOURER, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_DEVOURER, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_CATASTROPHE_TALENT);
+    }
+
+    // The core adds what is left of the previous damage over time effect to the new one
+    void HandleAfterHit() const
+    {
+        Unit* target = GetHitUnit();
+        AuraEffect const* catastrophe = GetCaster()->GetAuraEffect(SPELL_DH_CATASTROPHE_TALENT, EFFECT_0);
+        if (!target || !target->IsAlive() || !catastrophe || GetHitDamage() <= 0)
+            return;
+
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_DEVOURER, GetCastDifficulty())->GetEffect(EFFECT_0);
+        SpellEffectValue amount = CalculatePct(SpellEffectValue(GetHitDamage()), catastrophe->GetAmount()) / dot.GetPeriodicTickCount();
+        GetCaster()->CastSpell(target, SPELL_DH_CATASTROPHE_DOT_DEVOURER, CastSpellExtraArgs(DevourerSouls::TriggerFlags)
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, amount));
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_catastrophe::HandleAfterHit);
+    }
+};
+
+// 1256619 - World Killer
+class spell_dh_world_killer : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_WORLD_KILLER_TALENT, EFFECT_3 } });
+    }
+
+    // One Soul Fragment per meteor, however many targets it hits
+    void HandleAfterHit()
+    {
+        if (_spawned)
+            return;
+
+        Unit* target = GetHitUnit();
+        AuraEffect const* worldKiller = GetCaster()->GetAuraEffect(SPELL_DH_WORLD_KILLER_TALENT, EFFECT_3);
+        if (!target || !worldKiller)
+            return;
+
+        _spawned = true;
+        DevourerSouls::SpawnFragments(target, GetCaster(), worldKiller->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_world_killer::HandleAfterHit);
+    }
+
+    bool _spawned = false;
+};
+
+// 1253817 - Otherworldly Focus (attached to 1221162 - Collapsing Star, 1256305 - Voidfall Meteor, 1256619 - World Killer and 1264129 - Meteor Shower)
+class spell_dh_otherworldly_focus : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_OTHERWORLDLY_FOCUS_TALENT, EFFECT_2 } });
+    }
+
+    bool Load() override
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_DH_OTHERWORLDLY_FOCUS_TALENT);
+        if (!talent || !talent->HasEffect(EFFECT_1) || !talent->HasEffect(EFFECT_2))
+            return false;
+
+        // Effect 0 is the Vengeance bonus
+        _damageBonus = talent->GetEffect(EFFECT_2)->GetAmount();
+        _reductionPerTarget = talent->GetEffect(EFFECT_1)->GetAmount();
+        return true;
+    }
+
+    void HandleDamage(SpellEffectInfo const& effectInfo, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        int64 extraTargets = std::max<int64>(GetUnitTargetCountForEffect(effectInfo.EffectIndex) - 1, 0);
+        SpellEffectValue bonus = _damageBonus - _reductionPerTarget * extraTargets;
+        if (bonus > 0)
+            AddPct(pctMod, bonus);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_otherworldly_focus::HandleDamage);
+    }
+
+    SpellEffectValue _damageBonus = 0.0;
+    SpellEffectValue _reductionPerTarget = 0.0;
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -4066,4 +4538,15 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_entropy);
     RegisterSpellScript(spell_dh_emptiness);
     RegisterSpellScript(spell_dh_midnight_crit_scaling);
+
+    // Annihilator hero talents
+    RegisterSpellScript(spell_dh_voidfall_builder);
+    RegisterSpellScript(spell_dh_voidfall_spender);
+    RegisterSpellScript(spell_dh_meteoric_rise);
+    RegisterSpellScript(spell_dh_doomsayer);
+    RegisterSpellScript(spell_dh_doomsayer_void_ray);
+    RegisterSpellScript(spell_dh_annihilator_consumed_by_script);
+    RegisterSpellScript(spell_dh_catastrophe);
+    RegisterSpellScript(spell_dh_world_killer);
+    RegisterSpellScript(spell_dh_otherworldly_focus);
 }

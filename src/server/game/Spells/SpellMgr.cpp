@@ -5435,6 +5435,12 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
     });
 
+    // Voidfall Meteor, World Killer
+    ApplySpellFix({ 1256305, 1256619 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 1253304, EFFECT_1, {}, {});
+    });
+
     // Fel Barrage
     ApplySpellFix({ 258926 }, [](SpellInfo* spellInfo)
     {
