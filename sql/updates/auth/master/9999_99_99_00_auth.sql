@@ -1,5 +1,5 @@
 -- Character selection warband groups and their scene placements
-CREATE TABLE `battlenet_account_warband_groups` (
+CREATE TABLE IF NOT EXISTS `battlenet_account_warband_groups` (
   `battlenetAccountId` int unsigned NOT NULL,
   `groupId` bigint unsigned NOT NULL,
   `snapshotIndex` tinyint unsigned NOT NULL DEFAULT '0',
@@ -12,7 +12,7 @@ CREATE TABLE `battlenet_account_warband_groups` (
   CONSTRAINT `fk_battlenet_account_warband_groups` FOREIGN KEY (`battlenetAccountId`) REFERENCES `battlenet_accounts` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE `battlenet_account_warband_group_members` (
+CREATE TABLE IF NOT EXISTS `battlenet_account_warband_group_members` (
   `battlenetAccountId` int unsigned NOT NULL,
   `groupId` bigint unsigned NOT NULL,
   `warbandScenePlacementId` int unsigned NOT NULL,
