@@ -3424,6 +3424,7 @@ enum DemonHunterDevourerSpells
 {
     SPELL_DH_DEVOURER_CONSUME_SOUL_ENERGIZE        = 1223628,
     SPELL_DH_DEVOURER_REAP                         = 1226019,
+    SPELL_DH_DEVOUR_ENERGIZE                       = 1288123,
     SPELL_DH_VOID_METAMORPHOSIS_TALENT             = 471306,
     SPELL_DH_VOID_METAMORPHOSIS_STACKS             = 1225789,
     SPELL_DH_VOID_METAMORPHOSIS_CAST               = 1217605,
@@ -3770,14 +3771,19 @@ class spell_dh_devour : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_DEVOURER_REAP })
+        return ValidateSpellInfo({ SPELL_DH_DEVOURER_REAP, SPELL_DH_DEVOUR_ENERGIZE })
             && ValidateSpellEffect({ { SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13 } });
     }
 
-    // Void Metamorphosis effect 13: Devour reduces the recharge of Reap by 1 sec
     void HandleAfterCast() const
     {
         Unit* caster = GetCaster();
+        caster->CastSpell(caster, SPELL_DH_DEVOUR_ENERGIZE, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+
+        // Void Metamorphosis effect 13: Devour reduces the recharge of Reap by 1 sec
         AuraEffect const* reduction = caster->GetAuraEffect(SPELL_DH_VOID_METAMORPHOSIS_BUFF, EFFECT_13);
         if (!reduction)
             return;
