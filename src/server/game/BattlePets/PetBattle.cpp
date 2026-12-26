@@ -1139,7 +1139,9 @@ void HandleInput(WorldSession* session, WorldPacket const& incoming)
         {
             case CombatEvent::Kind::Health:
                 result << int32(event.Value);
-                if (!event.Value && std::ranges::find(defeated, event.Target) == defeated.end())
+                // Undead and Mechanical pets can return in the same round.
+                if (event.Value) std::erase(defeated, event.Target);
+                else if (std::ranges::find(defeated, event.Target) == defeated.end())
                     defeated.push_back(event.Target);
                 break;
             case CombatEvent::Kind::AuraApply:
