@@ -9877,6 +9877,9 @@ void Player::SetInventorySlotCount(uint8 slots)
 
 void Player::UpdateInventorySlotCount()
 {
+    // Custom: every account gets the extra backpack slots, authenticator or not
+    SetPlayerLocalFlag(PLAYER_LOCAL_FLAG_ACCOUNT_SECURED);
+
     uint8 slotCount = INVENTORY_DEFAULT_SIZE;
     if (HasPlayerLocalFlag(PLAYER_LOCAL_FLAG_ACCOUNT_SECURED))
         slotCount += INVENTORY_ACCOUNT_SECURED_BONUS_SIZE;
