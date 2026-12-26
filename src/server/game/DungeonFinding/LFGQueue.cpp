@@ -26,6 +26,9 @@
 namespace lfg
 {
 
+// Custom: solo dungeon finder. Set to MAX_GROUP_SIZE to wait for full groups again.
+static constexpr uint8 LFG_MIN_PLAYERS_TO_START = 1;
+
 /**
    Given a list of guids returns the concatenation using | as delimiter
 
@@ -420,8 +423,8 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
         }
     }
 
-    // Group with less that MAX_GROUP_SIZE members always compatible
-    if (check.size() == 1 && numPlayers != MAX_GROUP_SIZE)
+    // Group with less than LFG_MIN_PLAYERS_TO_START members always compatible
+    if (check.size() == 1 && numPlayers < LFG_MIN_PLAYERS_TO_START)
     {
         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) single group. Compatibles", GetDetailedMatchRoles(check));
         LfgQueueDataContainer::iterator itQueue = QueueDataStore.find(check.front());
@@ -519,7 +522,7 @@ LfgCompatibility LFGQueue::CheckCompatibility(GuidList check)
     }
 
     // Enough players?
-    if (numPlayers != MAX_GROUP_SIZE)
+    if (numPlayers < LFG_MIN_PLAYERS_TO_START)
     {
         TC_LOG_DEBUG("lfg.queue.match.compatibility.check", "Guids: ({}) Compatibles but not enough players({})", GetDetailedMatchRoles(check), numPlayers);
         LfgCompatibilityData data(LFG_COMPATIBLES_WITH_LESS_PLAYERS);
