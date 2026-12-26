@@ -99,6 +99,7 @@
 #include "OutdoorPvPMgr.h"
 #include "PartyPackets.h"
 #include "Pet.h"
+#include "PetBattle.h"
 #include "PetPackets.h"
 #include "PoolMgr.h"
 #include "PetitionMgr.h"
@@ -1245,6 +1246,8 @@ bool Player::TeleportTo(TeleportLocation const& teleportLocation, TeleportToOpti
     }
     else
         TC_LOG_DEBUG("maps", "Player {} ({}) is being teleported to map (MapID: {})", GetName(), GetGUID().ToString(), teleportLocation.Location.GetMapId());
+
+    PetBattles::Abandon(this);
 
     if (m_vehicle)
         ExitVehicle();
@@ -14401,7 +14404,22 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
         }
     }
 
+    // Custom: talking to a pet battle trainer
+    if (PetBattles::IsTrainerChallenge(source->GetEntry(), menuId, *item))
+    {
+        if (Creature* trainer = source->ToCreature())
+        {
+            PetBattles::StartTrainerBattle(GetSession(), trainer);
+            PlayerTalkClass->SendCloseGossip();
+            return;
+        }
+    }
+
     ModifyMoney(-cost);
+
+    // Custom: stable masters heal battle pets
+    if (menuId == 9821 && item->OrderIndex == 1)
+        PetBattles::HealPets(this);
 }
 
 uint32 Player::GetGossipTextId(WorldObject* source)

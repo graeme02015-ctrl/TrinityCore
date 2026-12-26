@@ -488,6 +488,22 @@ void CriteriaHandler::UpdateCriteria(CriteriaType type, uint64 miscValue1 /*= 0*
     TC_LOG_DEBUG("criteria", "CriteriaHandler::UpdateCriteria({}, {}, {}, {}, {}) {}",
         CriteriaMgr::GetCriteriaTypeString(type), uint32(type), miscValue1, miscValue2, miscValue3, GetOwnerInfo());
 
+    // Custom: criteria 21238 (capture a rare pet) is updated directly by the pet battle code
+    if (type == CriteriaType::AccountObtainPetThroughBattle && miscValue1 == 21238)
+    {
+        if (Criteria const* targetedCriteria = sCriteriaMgr->GetCriteria(21238))
+        {
+            SetCriteriaProgress(targetedCriteria, 1, referencePlayer, PROGRESS_ACCUMULATE);
+            if (CriteriaTreeList const* targetedTrees = sCriteriaMgr->GetCriteriaTreesByCriteria(21238))
+                for (CriteriaTree const* tree : *targetedTrees)
+                {
+                    if (IsCompletedCriteriaTree(tree))
+                        CompletedCriteriaTree(tree, referencePlayer);
+                    AfterCriteriaTreeUpdate(tree, referencePlayer);
+                }
+        }
+        return;
+    }
     CriteriaList const& criteriaList = GetCriteriaByType(type, uint32(miscValue1));
     for (Criteria const* criteria : criteriaList)
         UpdateCriteria(criteria, miscValue1, miscValue2, miscValue3, ref, referencePlayer);
@@ -555,6 +571,9 @@ void CriteriaHandler::UpdateCriteria(Criteria const* criteria, uint64 miscValue1
         case CriteriaType::CompleteAnyScenario:
         case CriteriaType::CompleteScenario:
         case CriteriaType::BattlePetReachLevel:
+        case CriteriaType::WinPetBattle:
+        case CriteriaType::AccountObtainPetThroughBattle:
+        case CriteriaType::PlayerObtainPetThroughBattle:
         case CriteriaType::ActivelyEarnPetLevel:
         case CriteriaType::DefeatDungeonEncounter:
         case CriteriaType::PlaceGarrisonBuilding:
@@ -840,9 +859,6 @@ void CriteriaHandler::UpdateCriteria(Criteria const* criteria, uint64 miscValue1
         case CriteriaType::KickVoterInLFRDungeon:
         case CriteriaType::KickTargetInLFRDungeon:
         case CriteriaType::GroupedTankLeftEarlyInLFRDungeon:
-        case CriteriaType::AccountObtainPetThroughBattle:
-        case CriteriaType::WinPetBattle:
-        case CriteriaType::PlayerObtainPetThroughBattle:
         case CriteriaType::ActivateGarrisonBuilding:
         case CriteriaType::UpgradeGarrison:
         case CriteriaType::StartAnyGarrisonMissionWithFollowerType:
@@ -1188,6 +1204,11 @@ bool CriteriaHandler::IsCompletedCriteria(Criteria const* criteria, uint64 requi
 
     switch (CriteriaType(criteria->Entry->Type))
     {
+        case CriteriaType::WinPetBattle:
+        case CriteriaType::AccountObtainPetThroughBattle:
+        case CriteriaType::PlayerObtainPetThroughBattle:
+            return progress->Counter >= requiredAmount;
+
         case CriteriaType::WinBattleground:
         case CriteriaType::KillCreature:
         case CriteriaType::ReachLevel:
@@ -1737,6 +1758,10 @@ bool CriteriaHandler::RequirementsSatisfied(Criteria const* criteria, uint64 mis
             break;
         case CriteriaType::LearnTaxiNode:
             if (miscValue1 != uint32(criteria->Entry->Asset.TaxiNodesID))
+                return false;
+            break;
+        case CriteriaType::WinPetBattle:
+            if (miscValue1 != uint32(criteria->Entry->Asset.ID))
                 return false;
             break;
         default:
@@ -4590,6 +4615,7 @@ inline bool IsCriteriaTypeStoredByAsset(CriteriaType type)
     switch (type)
     {
         case CriteriaType::KillCreature:
+        case CriteriaType::WinPetBattle:
         case CriteriaType::WinBattleground:
         case CriteriaType::SkillRaised:
         case CriteriaType::EarnAchievement:
