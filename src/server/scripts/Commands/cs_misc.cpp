@@ -39,6 +39,7 @@
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
 #include "Player.h"
+#include "PlayerBots.h"
 #include "RealmList.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
@@ -72,6 +73,7 @@ public:
             { "bank",             HandleBankCommand,             rbac::RBAC_PERM_COMMAND_BANK,             Console::No },
             { "bindsight",        HandleBindSightCommand,        rbac::RBAC_PERM_COMMAND_BINDSIGHT,        Console::No },
             { "combatstop",       HandleCombatStopCommand,       rbac::RBAC_PERM_COMMAND_COMBATSTOP,       Console::Yes },
+            { "bot",              HandleBotCommand,              rbac::RBAC_PERM_COMMAND_HELP,             Console::No },
             { "cometome",         HandleComeToMeCommand,         rbac::RBAC_PERM_COMMAND_COMETOME,         Console::No },
             { "commands",         HandleCommandsCommand,         rbac::RBAC_PERM_COMMAND_COMMANDS,         Console::Yes },
             { "cooldown",         HandleCooldownCommand,         rbac::RBAC_PERM_COMMAND_COOLDOWN,         Console::No },
@@ -146,6 +148,16 @@ public:
             handler->PSendSysMessage(LANG_PVPSTATS_DISABLED);
 
         return true;
+    }
+
+    // Custom: opens the bot menu
+    static bool HandleBotCommand(ChatHandler* handler, Optional<uint32> spellId)
+    {
+        if (spellId && *spellId != PlayerBots::SPELL_BOT_MENU)
+            return false;
+
+        Player* player = handler->GetSession()->GetPlayer();
+        return player->CastSpell(player, PlayerBots::SPELL_BOT_MENU, true) == SPELL_CAST_OK;
     }
 
     static bool HandleDevCommand(ChatHandler* handler, Optional<bool> enableArg)

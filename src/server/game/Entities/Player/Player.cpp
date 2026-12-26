@@ -103,6 +103,7 @@
 #include "PoolMgr.h"
 #include "PetitionMgr.h"
 #include "PhasingHandler.h"
+#include "PlayerBots.h"
 #include "PlayerChoice.h"
 #include "QueryCallback.h"
 #include "QueryHolder.h"
@@ -894,6 +895,8 @@ void Player::Update(uint32 p_time)
 {
     if (!IsInWorld())
         return;
+
+    PlayerBots::Update(this);
 
     // undelivered mail
     if (m_nextMailDelivereTime && m_nextMailDelivereTime <= GameTime::GetGameTime())
@@ -9874,6 +9877,9 @@ void Player::SetInventorySlotCount(uint8 slots)
 
 void Player::UpdateInventorySlotCount()
 {
+    // Custom: every account gets the extra backpack slots, authenticator or not
+    SetPlayerLocalFlag(PLAYER_LOCAL_FLAG_ACCOUNT_SECURED);
+
     uint8 slotCount = INVENTORY_DEFAULT_SIZE;
     if (HasPlayerLocalFlag(PLAYER_LOCAL_FLAG_ACCOUNT_SECURED))
         slotCount += INVENTORY_ACCOUNT_SECURED_BONUS_SIZE;

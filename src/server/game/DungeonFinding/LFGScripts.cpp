@@ -104,14 +104,8 @@ void LFGPlayerScript::OnMapChanged(Player* player)
     }
     else
     {
-        Group* group = player->GetGroup();
-        if (group && group->GetMembersCount() == 1)
-        {
-            sLFGMgr->LeaveLfg(group->GetGUID());
-            group->Disband();
-            TC_LOG_DEBUG("lfg", "LFGPlayerScript::OnMapChanged, Player {}({}) is last in the lfggroup so we disband the group.",
-                player->GetName(), player->GetGUID().ToString());
-        }
+        // Custom: a group with a single member is not disbanded here. Solo dungeon finder groups
+        // must survive leaving the dungeon, and players with bots are alone in their group.
         player->RemoveAurasDueToSpell(LFG_SPELL_LUCK_OF_THE_DRAW);
     }
 }
