@@ -16,6 +16,7 @@
  */
 
 #include "PetBattle.h"
+#include "PetBattleCombat.h"
 #include "AchievementMgr.h"
 #include "BaseEntity.h"
 #include "BattlePetMgr.h"
@@ -52,6 +53,8 @@
 namespace PetBattles
 {
 static constexpr uint32 SPELL_REVIVE_BATTLE_PETS = 133994;
+static constexpr uint8 INPUT_FLAG_ABILITY_LOCKED = 0x2;
+static constexpr uint8 INPUT_FLAG_SWAP_LOCKED = 0x4;
 
 struct TrainerPetLink { uint32 TrainerEntry; uint32 SpeciesID; };
 static constexpr TrainerPetLink TrainerPetLinks[] = {
@@ -279,58 +282,8 @@ void HealPets(Player* player)
 
 namespace
 {
-struct ActiveAbility { uint32 ID = 0; int8 Index = 0; uint8 Pboid = 0; uint16 Cooldown = 0; };
 struct SpeciesAbility { uint32 ID = 0; uint16 AbilityID = 0; uint8 RequiredLevel = 1; uint8 Slot = 0; };
 struct SpeciesAbilityRow { uint32 ID; uint16 BattlePetAbilityID; uint8 RequiredLevel; uint8 SlotEnum; uint32 BattlePetSpeciesID; };
-#pragma pack(push, 1)
-struct AbilityTurnRow { uint32 ID; uint16 BattlePetAbilityID; uint8 OrderIndex; uint8 TurnTypeEnum; uint8 EventTypeEnum; uint16 BattlePetVisualID; };
-struct AbilityEffectRow { uint32 ID; uint16 BattlePetAbilityTurnID; uint8 OrderIndex; uint16 BattlePetEffectPropertiesID; uint16 AuraBattlePetAbilityID; uint16 BattlePetVisualID; int16 Param[6]; };
-struct TypeModifierRow { uint32 ID; int32 Unknown; int8 AttackerType; int8 DefenderType; float Modifier; };
-#pragma pack(pop)
-static constexpr DB2FieldMeta AbilityTurnFields[6] =
-{
-    { false, FT_INT, "ID" }, { false, FT_SHORT, "BattlePetAbilityID" },
-    { false, FT_BYTE, "OrderIndex" }, { false, FT_BYTE, "TurnTypeEnum" },
-    { false, FT_BYTE, "EventTypeEnum" }, { false, FT_SHORT, "BattlePetVisualID" }
-};
-static constexpr DB2LoadInfo AbilityTurnLoadInfo{ AbilityTurnFields, 6, &BattlePetAbilityTurnMeta::Instance, HOTFIX_SEL_BATTLE_PET_ABILITY };
-static constexpr DB2FieldMeta AbilityEffectFields[12] =
-{
-    { false, FT_INT, "ID" }, { false, FT_SHORT, "BattlePetAbilityTurnID" }, { false, FT_BYTE, "OrderIndex" },
-    { false, FT_SHORT, "BattlePetEffectPropertiesID" }, { false, FT_SHORT, "AuraBattlePetAbilityID" }, { false, FT_SHORT, "BattlePetVisualID" },
-    { true, FT_SHORT, "Param" }, { true, FT_SHORT, "Param" }, { true, FT_SHORT, "Param" },
-    { true, FT_SHORT, "Param" }, { true, FT_SHORT, "Param" }, { true, FT_SHORT, "Param" }
-};
-static constexpr DB2LoadInfo AbilityEffectLoadInfo{ AbilityEffectFields, 12, &BattlePetAbilityEffectMeta::Instance, HOTFIX_SEL_BATTLE_PET_ABILITY };
-static constexpr DB2FieldMeta TypeModifierFields[5] =
-{
-    { false, FT_INT, "ID" }, { true, FT_INT, "Unknown" }, { true, FT_BYTE, "AttackerType" },
-    { true, FT_BYTE, "DefenderType" }, { false, FT_FLOAT, "Modifier" }
-};
-static constexpr DB2LoadInfo TypeModifierLoadInfo{ TypeModifierFields, 5, &BattlePetTypeModifierMeta::Instance, HOTFIX_SEL_BATTLE_PET_ABILITY };
-static constexpr size_t MAX_PET_FAMILIES = 10;
-static std::array<std::array<float, MAX_PET_FAMILIES>, MAX_PET_FAMILIES> FamilyModifiers = []
-{
-    std::array<std::array<float, MAX_PET_FAMILIES>, MAX_PET_FAMILIES> neutral;
-    for (auto& row : neutral) row.fill(1.0f);
-    return neutral;
-}();
-std::vector<AbilityTurnRow> AbilityTurns;
-std::vector<AbilityEffectRow> AbilityEffects;
-static std::unordered_map<uint32, std::vector<AbilityTurnRow>> TurnsByAbility;
-static std::unordered_map<uint32, std::vector<AbilityEffectRow>> EffectsByTurn;
-static std::vector<AbilityTurnRow> const& TurnsForAbility(uint32 id)
-{
-    static std::vector<AbilityTurnRow> const empty;
-    auto it = TurnsByAbility.find(id);
-    return it == TurnsByAbility.end() ? empty : it->second;
-}
-static std::vector<AbilityEffectRow> const& EffectsForTurn(uint32 id)
-{
-    static std::vector<AbilityEffectRow> const empty;
-    auto it = EffectsByTurn.find(id);
-    return it == EffectsByTurn.end() ? empty : it->second;
-}
 static constexpr DB2FieldMeta SpeciesAbilityFields[5] =
 {
     { false, FT_INT, "ID" },
@@ -357,21 +310,7 @@ bool LoadSpeciesAbilities()
             DB2Storage<SpeciesAbilityRow> store("BattlePetSpeciesXAbility.db2", &SpeciesAbilityLoadInfo);
             std::string path = sWorld->GetDataPath() + "dbc/" + localeNames[locale] + "/";
             store.Load(path, locale);
-            DB2Storage<AbilityTurnRow> turnStore("BattlePetAbilityTurn.db2", &AbilityTurnLoadInfo);
-            turnStore.Load(path, locale);
-            for (AbilityTurnRow const* row : turnStore) if (row) AbilityTurns.push_back(*row);
-            DB2Storage<AbilityEffectRow> effectStore("BattlePetAbilityEffect.db2", &AbilityEffectLoadInfo);
-            effectStore.Load(path, locale);
-            for (AbilityEffectRow const* row : effectStore) if (row) AbilityEffects.push_back(*row);
-            for (auto const& row : AbilityTurns) TurnsByAbility[row.BattlePetAbilityID].push_back(row);
-            for (auto const& row : AbilityEffects) EffectsByTurn[row.BattlePetAbilityTurnID].push_back(row);
-            for (auto& [ability, turns] : TurnsByAbility) std::ranges::stable_sort(turns, {}, &AbilityTurnRow::OrderIndex);
-            for (auto& [turn, effects] : EffectsByTurn) std::ranges::stable_sort(effects, {}, &AbilityEffectRow::OrderIndex);
-            DB2Storage<TypeModifierRow> modifierStore("BattlePetTypeModifier.db2", &TypeModifierLoadInfo);
-            modifierStore.Load(path, locale);
-            for (TypeModifierRow const* row : modifierStore)
-                if (row && row->AttackerType >= 0 && size_t(row->AttackerType) < MAX_PET_FAMILIES && row->DefenderType >= 0 && size_t(row->DefenderType) < MAX_PET_FAMILIES)
-                    FamilyModifiers[row->AttackerType][row->DefenderType] = row->Modifier;
+            LoadCombatData(path, locale);
             for (SpeciesAbilityRow const* row : store)
                 if (row && row->BattlePetSpeciesID && row->BattlePetAbilityID && row->SlotEnum < 3)
                     SpeciesAbilities[row->BattlePetSpeciesID].push_back({ row->ID, row->BattlePetAbilityID, row->RequiredLevel, row->SlotEnum });
@@ -408,215 +347,8 @@ std::unordered_map<uint64, ObjectGuid> ActiveScenes;
 std::unordered_map<uint64, ObjectGuid> ActiveWilds;
 std::unordered_map<uint64, WorldPacket> PendingUpdates;
 std::mutex UpdateMutex;
-struct CombatPet
-{
-    ObjectGuid Guid;
-    uint32 Species = 0;
-    uint32 Collar = 0;
-    uint32 Display = 0;
-    uint16 Level = 1;
-    uint16 XP = 0;
-    uint32 Health = 1;
-    uint32 MaxHealth = 1;
-    uint32 Power = 1;
-    uint32 Speed = 1;
-    uint32 LastHitTaken = 0;
-    uint32 NpcTeamMemberID = 0;
-    uint8 Quality = 0;
-    uint16 PetFlags = 0;
-    uint16 Breed = 3;
-    uint16 StatusFlags = 0;
-    int8 Slot = 0;
-    uint8 Pboid = 0;
-    std::vector<ActiveAbility> Abilities;
-    std::string Name;
-    bool Participated = false;
-    bool XpAwarded = false;
-};
-struct DuelState { CombatPet ally, foe; std::vector<CombatPet> playerTeam; std::vector<CombatPet> trainerTeam; ObjectGuid trainerGuid; uint8 activeSlot = 0; uint8 trainerActiveSlot = 0; int32 turn = 0; WorldPacket lastRoundReply; ObjectGuid sceneGuid; uint32 trapAbility = 0; uint8 trapFailures = 0; bool captured = false; bool finished = false; bool xpAwarded = false; bool trainerBattle = false; uint32 trainerEntry = 0; };
+struct DuelState { CombatPet ally, foe; std::vector<CombatPet> playerTeam; std::vector<CombatPet> trainerTeam; ObjectGuid trainerGuid; uint8 activeSlot = 0; uint8 trainerActiveSlot = 0; int32 turn = 0; CombatState combat; WorldPacket lastRoundReply; ObjectGuid sceneGuid; uint32 trapAbility = 0; uint8 trapFailures = 0; bool captured = false; bool finished = false; bool xpAwarded = false; bool trainerBattle = false; uint32 trainerEntry = 0; };
 static std::unordered_map<uint64, DuelState> Duels;
-
-// ---- Combat rules ----
-// Values are BattlePetEffectProperties.db2 IDs; Param[1] is the accuracy of nearly all of them.
-enum AbilityEffectType : uint16
-{
-    EFFECT_HEAL_PERCENT             = 53,
-    EFFECT_DAMAGE_PERCENT           = 62,
-    EFFECT_MODIFY_STATE             = 79,
-    EFFECT_AURA_FROM_STATE          = 172,   // accuracy is Param[5]
-    EFFECT_AURA_STATE_NO_ACCURACY   = 73,
-    EFFECT_AURA_STATE_NO_ACCURACY_2 = 137,
-    EFFECT_DAMAGE_LAST_HIT_TAKEN    = 197,
-    EFFECT_DAMAGE_VARIANCE          = 222,
-    EFFECT_DAMAGE_IF_FIRST          = 384,
-    EFFECT_DAMAGE_IF_LAST           = 385
-};
-enum CombatEventFlags : uint32
-{
-    EVENT_FLAG_MISS   = 0x0002,
-    EVENT_FLAG_STRONG = 0x0400,
-    EVENT_FLAG_WEAK   = 0x0800,
-    EVENT_FLAG_KILLED = 0x1000
-};
-static constexpr uint8 TURN_TYPE_TRIGGERED = 1;
-static constexpr uint8 TURN_EVENT_ROUND_START = 6;
-static constexpr uint32 AURA_ALWAYS_FIRST = 853;
-static constexpr int32 ACCURACY_LOSS_PER_LEVEL = 2;
-
-struct Hit { uint32 ability = 0; uint32 effect = 0, base = 0; uint16 type = 0; int16 variance = 0; int16 accuracy = 100; bool heal = false; bool aura = false; uint16 auraAbility = 0; uint8 auraDuration = 0; bool auraSelf = false; bool OnSelf() const { return heal || auraSelf; } };
-
-static Hit LookupHit(uint32 abilityId, bool actsFirst)
-{
-    for (AbilityTurnRow const& turn : TurnsForAbility(abilityId))
-    {
-        if (turn.TurnTypeEnum != 0) continue;
-        for (AbilityEffectRow const& row : EffectsForTurn(turn.ID))
-        {
-            uint16 const type = row.BattlePetEffectPropertiesID;
-            Hit hit;
-            hit.ability = abilityId;
-            hit.effect = row.ID;
-            hit.type = type;
-            hit.accuracy = row.Param[1];
-            hit.heal = type == 23 || type == 32 || type == 44 || type == EFFECT_HEAL_PERCENT || type == 61 || type == 100 || type == 104 || type == 171;
-            if (!hit.heal && row.AuraBattlePetAbilityID && row.Param[2] > 0 && type != EFFECT_DAMAGE_IF_FIRST && type != EFFECT_DAMAGE_IF_LAST)
-            {
-                hit.aura = true;
-                hit.auraAbility = row.AuraBattlePetAbilityID;
-                hit.auraDuration = uint8(std::min<int16>(row.Param[2], 255));
-                hit.auraSelf = type == 26 || type == 28 || type == 63 || type == 72 || type == 78 || type == 80;
-                if (type == EFFECT_AURA_FROM_STATE) hit.accuracy = row.Param[5];
-                else if (type == EFFECT_AURA_STATE_NO_ACCURACY || type == EFFECT_AURA_STATE_NO_ACCURACY_2) hit.accuracy = 100;
-                return hit;
-            }
-            bool const damage = type == 24 || type == 27 || type == 29 || type == 59 || type == EFFECT_DAMAGE_PERCENT || type == 65 || type == 66 || type == 96 || type == 149
-                || type == 169 || type == 170 || type == 179 || type == EFFECT_DAMAGE_LAST_HIT_TAKEN || type == 204 || type == EFFECT_DAMAGE_VARIANCE || type == 226
-                || (type == EFFECT_DAMAGE_IF_FIRST && actsFirst) || (type == EFFECT_DAMAGE_IF_LAST && !actsFirst);
-            if (!hit.heal && !damage) continue;
-            hit.base = uint32(std::max<int16>(0, row.Param[0]));
-            if (type == EFFECT_DAMAGE_VARIANCE) hit.variance = std::clamp<int16>(row.Param[2], 0, 200);
-            return hit;
-        }
-    }
-    return {};
-}
-
-// "This ability always goes first" is a round-start turn that raises the caster's speed, directly or through an aura.
-// Moves that only go first in some weather check the weather before that, so they are not matched.
-static bool AlwaysGoesFirst(uint32 abilityId)
-{
-    for (AbilityTurnRow const& turn : TurnsForAbility(abilityId))
-    {
-        if (turn.TurnTypeEnum != TURN_TYPE_TRIGGERED || turn.EventTypeEnum != TURN_EVENT_ROUND_START) continue;
-        std::vector<AbilityEffectRow> const& effects = EffectsForTurn(turn.ID);
-        if (effects.empty()) continue;
-        AbilityEffectRow const& first = effects.front();
-        if (first.AuraBattlePetAbilityID == AURA_ALWAYS_FIRST) return true;
-        if (first.BattlePetEffectPropertiesID == EFFECT_MODIFY_STATE && first.Param[0] == int16(BattlePets::STATE_STAT_SPEED) && first.Param[1] > 0) return true;
-    }
-    return false;
-}
-
-static bool ActsFirst(CombatPet const& pet, uint32 petAbility, CombatPet const& opponent, uint32 opponentAbility)
-{
-    bool const priority = AlwaysGoesFirst(petAbility), opponentPriority = AlwaysGoesFirst(opponentAbility);
-    if (priority != opponentPriority) return priority;
-    if (pet.Speed != opponent.Speed) return pet.Speed > opponent.Speed;
-    return roll_chance(50);
-}
-
-static float FamilyModifier(Hit const& hit, CombatPet const& target)
-{
-    // Moves defined by a share of health or of an earlier hit are not typed damage.
-    if (hit.heal || hit.aura || hit.type == EFFECT_DAMAGE_PERCENT || hit.type == EFFECT_DAMAGE_LAST_HIT_TAKEN) return 1.0f;
-    BattlePetAbilityEntry const* ability = sBattlePetAbilityStore.LookupEntry(hit.ability);
-    BattlePetSpeciesEntry const* species = sBattlePetSpeciesStore.LookupEntry(target.Species);
-    if (!ability || !species || ability->PetTypeEnum < 0 || size_t(ability->PetTypeEnum) >= MAX_PET_FAMILIES || species->PetTypeEnum < 0 || size_t(species->PetTypeEnum) >= MAX_PET_FAMILIES) return 1.0f;
-    return FamilyModifiers[ability->PetTypeEnum][species->PetTypeEnum];
-}
-
-static int32 HitChance(Hit const& hit, CombatPet const& caster, CombatPet const& target)
-{
-    if (hit.OnSelf()) return 100;
-    return std::clamp<int32>(int32(hit.accuracy) - ACCURACY_LOSS_PER_LEVEL * std::max<int32>(0, int32(target.Level) - int32(caster.Level)), 0, 100);
-}
-
-// Average amount; the caller applies the variance.
-static uint32 HitAmount(Hit const& hit, CombatPet const& caster, CombatPet const& target)
-{
-    if (hit.type == EFFECT_DAMAGE_PERCENT || hit.type == EFFECT_HEAL_PERCENT) return uint32(uint64(target.MaxHealth) * hit.base / 100);
-    if (hit.type == EFFECT_DAMAGE_LAST_HIT_TAKEN) return uint32(uint64(caster.LastHitTaken) * hit.base / 100);
-    return uint32(double(hit.base) * (100 + uint64(caster.Power) * 5) / 100 * FamilyModifier(hit, target));
-}
-
-// Weighted pick among the abilities that are off cooldown. Attacks weigh by their expected damage, so strong families and
-// accurate moves are preferred but not certain; heals are considered below half health.
-static ActiveAbility* ChooseEnemyAbility(CombatPet& foe, CombatPet const& target)
-{
-    std::vector<std::pair<ActiveAbility*, double>> choices;
-    std::vector<ActiveAbility*> fallback;
-    double total = 0.0;
-    for (ActiveAbility& ability : foe.Abilities)
-    {
-        if (ability.Cooldown) continue;
-        Hit const hit = LookupHit(ability.ID, AlwaysGoesFirst(ability.ID) || foe.Speed > target.Speed);
-        if (!hit.effect) continue;
-        double value = 0.0;
-        if (hit.heal)
-        {
-            if (uint64(foe.Health) * 2 < foe.MaxHealth) value = std::min<uint32>(HitAmount(hit, foe, foe), foe.MaxHealth - foe.Health);
-        }
-        else if (!hit.aura) value = std::min<uint32>(HitAmount(hit, foe, target), target.Health) * HitChance(hit, foe, target) / 100.0;
-        if (value <= 0.0) { fallback.push_back(&ability); continue; }
-        choices.emplace_back(&ability, value * value);
-        total += value * value;
-    }
-    if (choices.empty()) return fallback.empty() ? nullptr : fallback[urand(0, uint32(fallback.size() - 1))];
-    double roll = rand_norm() * total;
-    for (auto const& [ability, weight] : choices)
-        if ((roll -= weight) < 0.0) return ability;
-    return choices.back().first;
-}
-
-struct StrikeResult { Hit hit; uint32 flags = 0; uint32 targetHealth = 0; bool happened = false; };
-
-static StrikeResult Strike(CombatPet& caster, CombatPet& opponent, uint32 abilityId, bool actsFirst)
-{
-    StrikeResult result;
-    result.hit = LookupHit(abilityId, actsFirst);
-    Hit const& hit = result.hit;
-    for (ActiveAbility& ability : caster.Abilities)
-        if (ability.ID == abilityId)
-            if (BattlePetAbilityEntry const* entry = sBattlePetAbilityStore.LookupEntry(abilityId))
-                ability.Cooldown = uint16(std::min<uint32>(entry->Cooldown, 0x7FFE) + (entry->Cooldown ? 1 : 0)); // the end of this round takes one off
-    if (!hit.effect) return result;
-    result.happened = true;
-    CombatPet& target = hit.OnSelf() ? caster : opponent;
-    if (!roll_chance(HitChance(hit, caster, target)))
-        result.flags |= EVENT_FLAG_MISS;
-    else if (!hit.aura)
-    {
-        uint32 amount = HitAmount(hit, caster, target);
-        if (hit.variance) amount = uint32(uint64(amount) * urand(200 - hit.variance, 200 + hit.variance) / 200);
-        if (hit.heal) target.Health = std::min(target.MaxHealth, target.Health + amount);
-        else
-        {
-            float const modifier = FamilyModifier(hit, target);
-            if (modifier > 1.0f) result.flags |= EVENT_FLAG_STRONG;
-            else if (modifier < 1.0f) result.flags |= EVENT_FLAG_WEAK;
-            target.LastHitTaken = std::min(target.Health, amount);
-            target.Health -= target.LastHitTaken;
-        }
-    }
-    result.targetHealth = target.Health;
-    return result;
-}
-
-static void TickCooldowns(CombatPet& pet)
-{
-    for (ActiveAbility& ability : pet.Abilities)
-        if (ability.Cooldown) --ability.Cooldown;
-}
 
 struct PetMessageTemplates { char const* Xp; char const* XpAndLevel; char const* GenericPet; };
 static PetMessageTemplates GetPetMessageTemplates(LocaleConstant locale)
@@ -1293,13 +1025,12 @@ void HandleInput(WorldSession* session, WorldPacket const& incoming)
     uint32 debugFlags = 0; uint8 interrupted = 0; request >> debugFlags >> interrupted;
     request >> abilityID >> round; request.ReadBit(); if (interrupted) return;
     Player* owner = session->GetPlayer();
-    if (!owner || (moveType != 4 && round < 0) || moveType < 1 || moveType > 4) return;
+    if (!owner || (moveType != 4 && round < 0) || moveType < 1 || moveType > 5) return;
     uint64 key = owner->GetGUID().GetCounter();
     std::unique_lock<std::mutex> guard(UpdateMutex);
     auto it = Duels.find(key);
     if (it == Duels.end() || it->second.finished) return;
     auto& duel = it->second;
-    uint8 foeCombatIndex = duel.trainerBattle ? uint8(3 + duel.trainerActiveSlot) : 3;
     PendingUpdates.erase(key);
     if (moveType == 4)
     {
@@ -1312,108 +1043,72 @@ void HandleInput(WorldSession* session, WorldPacket const& incoming)
     if (round != duel.turn) return;
     if (!duel.foe.Health) { return; }
     if (!duel.ally.Health && moveType != 2) { return; }
-    bool switchAttempt = moveType == 2 && slot >= 0 && size_t(slot) < duel.playerTeam.size() && uint8(slot) != duel.activeSlot;
-    bool forcedReplacement = switchAttempt && !duel.ally.Health;
-    // The enemy commits before a swap resolves, as it would in retail.
-    uint32 replyAbility = 0;
-    if (!forcedReplacement)
-        if (ActiveAbility const* choice = ChooseEnemyAbility(duel.foe, duel.ally)) replyAbility = choice->ID;
-    if (switchAttempt)
-    {
-        if (slot < 0 || size_t(slot) >= duel.playerTeam.size()) { return; }
-        if (uint8(slot) == duel.activeSlot) { return; }
-        if (!duel.playerTeam[uint8(slot)].Health) { return; }
-        if (BattlePets::BattlePetMgr* mgr = session->GetBattlePetMgr())
-            if (BattlePets::BattlePet* stored = mgr->GetPet(duel.ally.Guid))
-            {
-                stored->PacketInfo.Health = duel.ally.Health;
-                if (stored->SaveInfo != BattlePets::BATTLE_PET_NEW) stored->SaveInfo = BattlePets::BATTLE_PET_CHANGED;
-                // journal updates are sent after the duel.
-            }
-        duel.playerTeam[duel.activeSlot] = duel.ally;
-        duel.ally = duel.playerTeam[uint8(slot)];
-        duel.ally.Participated = true;
-        duel.activeSlot = uint8(slot);
-    }
-    bool pass = moveType == 2 && (slot < 0 || uint8(slot) == duel.activeSlot) && abilityID == 0 && duel.ally.Health;
-    bool captureAttempt = moveType == 3;
+    bool const switchAttempt = moveType == 2 && slot >= 0 && size_t(slot) < duel.playerTeam.size() && uint8(slot) != duel.activeSlot;
+    if (switchAttempt && !duel.playerTeam[uint8(slot)].Health) return;
+    bool const forcedReplacement = switchAttempt && !duel.ally.Health;
+    bool const pass = moveType == 5 || (moveType == 2 && (slot < 0 || uint8(slot) == duel.activeSlot) && abilityID == 0 && duel.ally.Health);
+    bool const captureAttempt = moveType == 3;
     if (duel.trainerBattle && captureAttempt) return;
-    bool learned = false;
-    for (auto const& entry : duel.ally.Abilities)
-        if (entry.ID == uint32(abilityID))
-        {
-            learned = true;
-            // The client disables these buttons. Play the round as a pass so a stale request cannot stall the battle.
-            if (moveType == 1 && entry.Cooldown) pass = true;
-        }
+    bool const learned = std::ranges::any_of(duel.ally.Abilities, [&](ActiveAbility const& entry) { return entry.ID == uint32(abilityID); });
     if (!switchAttempt && !pass && !captureAttempt && (moveType != 1 || !learned)) return;
-    bool const playerActs = !pass && !switchAttempt;
-    bool const playerFirst = switchAttempt || ActsFirst(duel.ally, playerActs && !captureAttempt ? uint32(abilityID) : 0, duel.foe, replyAbility);
-    StrikeResult attack, reply;
-    uint32 captureEffectID = 0;
-    bool captureSucceeded = false;
-    bool captureThrown = false;
-    auto throwTrap = [&]()
+
+    if (duel.trainerActiveSlot >= duel.trainerTeam.size() || duel.activeSlot >= duel.playerTeam.size()) return;
+    duel.playerTeam[duel.activeSlot] = duel.ally;
+    duel.trainerTeam[duel.trainerActiveSlot] = duel.foe;
+    CombatRound combat(duel.playerTeam, duel.activeSlot, duel.trainerTeam, duel.trainerActiveSlot, duel.combat);
+    auto throwTrap = [&]() -> CombatEvent
     {
-        captureThrown = true;
+        CombatEvent event;
+        event.Type = CombatEvent::Kind::Trap;
+        event.Caster = combat.GetActive(0);
+        event.Target = PBOID_ENEMY_FIRST;
+        CombatPet const& target = duel.trainerTeam[combat.GetActive(1)];
         for (AbilityTurnRow const& turn : TurnsForAbility(duel.trapAbility))
-            if (turn.BattlePetAbilityID == duel.trapAbility)
-                for (AbilityEffectRow const& effectRow : EffectsForTurn(turn.ID))
-                    if (effectRow.BattlePetAbilityTurnID == turn.ID && effectRow.BattlePetEffectPropertiesID == 25)
-                    {
-                        captureEffectID = effectRow.ID;
-                        int64 chance = effectRow.Param[0] + int64(duel.trapFailures) * effectRow.Param[1];
-                        captureSucceeded = roll_chance(int32(std::clamp<int64>(chance, 0, 100)));
-                        break;
-                    }
-        if (captureSucceeded) {
+            for (AbilityEffectRow const& effectRow : EffectsForTurn(turn.ID))
+                if (effectRow.BattlePetEffectPropertiesID == 25)
+                {
+                    event.Effect = effectRow.ID;
+                    int64 chance = effectRow.Param[0] + int64(duel.trapFailures) * effectRow.Param[1];
+                    event.Value = roll_chance(int32(std::clamp<int64>(chance, 0, 100))) ? 1 : 0;
+                }
+        if (event.Value) {
             duel.captured = true;
-            if (uint64(duel.foe.Health) * 100 < uint64(duel.foe.MaxHealth) * 5)
+            if (uint64(target.Health) * 100 < uint64(target.MaxHealth) * 5)
                 if (AchievementEntry const* achievement = sAchievementStore.LookupEntry(6571))
                     owner->CompletedAchievement(achievement);
-            duel.foe.Health = 0;
         }
-        else ++duel.trapFailures;
+        else
+        {
+            event.Flags = EVENT_FLAG_MISS;
+            ++duel.trapFailures;
+        }
+        return event;
     };
-    // A pet knocked out before its turn does not act.
-    auto playerTurn = [&]()
+    if (forcedReplacement) combat.ReplaceFrontPet(0, uint8(slot));
+    else
     {
-        if (!playerActs || !duel.ally.Health) return;
-        if (captureAttempt) throwTrap();
-        else attack = Strike(duel.ally, duel.foe, uint32(abilityID), playerFirst);
-    };
-    auto enemyTurn = [&]()
-    {
-        if (forcedReplacement || !replyAbility || !duel.foe.Health) return;
-        reply = Strike(duel.foe, duel.ally, replyAbility, !playerFirst);
-    };
-    if (playerFirst) { playerTurn(); if (duel.foe.Health) enemyTurn(); }
-    else { enemyTurn(); if (duel.foe.Health) playerTurn(); }
-    if (!forcedReplacement)
-    {
-        // Pets on the bench recover too. The active pets are copies, written back to their teams below.
-        TickCooldowns(duel.ally);
-        TickCooldowns(duel.foe);
-        for (CombatPet& pet : duel.playerTeam) if (pet.Slot != int8(duel.activeSlot)) TickCooldowns(pet);
-        for (size_t i = 0; i < duel.trainerTeam.size(); ++i) if (i != duel.trainerActiveSlot) TickCooldowns(duel.trainerTeam[i]);
+        CombatAction action;
+        if (switchAttempt) action = { CombatAction::Kind::Swap, 0, uint8(slot) };
+        else if (captureAttempt) action = { CombatAction::Kind::Trap, 0, 0 };
+        else if (!pass) action = { CombatAction::Kind::Ability, uint32(abilityID), 0 };
+        // The enemy decides before a swap resolves, as it would in retail.
+        CombatAction const enemyAction = combat.ChooseAction(1);
+        combat.Play(action, enemyAction, throwTrap);
     }
     bool trainerSwitch = false;
-    if (duel.trainerBattle && duel.trainerActiveSlot < duel.trainerTeam.size())
-    {
-        duel.trainerTeam[duel.trainerActiveSlot] = duel.foe;
-        if (!duel.foe.Health)
-            for (size_t nextSlot = 0; nextSlot < duel.trainerTeam.size(); ++nextSlot)
-                if (duel.trainerTeam[nextSlot].Health)
-                {
-                    duel.trainerActiveSlot = uint8(nextSlot);
-                    duel.foe = duel.trainerTeam[nextSlot];
-                    duel.trainerTeam[nextSlot].Participated = true;
-                    duel.foe.Participated = true;
-                    trainerSwitch = true;
-                    break;
-                }
-    }
-    duel.playerTeam[duel.activeSlot] = duel.ally;
+    if (duel.trainerBattle && !duel.trainerTeam[combat.GetActive(1)].Health)
+        for (size_t nextSlot = 0; nextSlot < duel.trainerTeam.size(); ++nextSlot)
+            if (duel.trainerTeam[nextSlot].Health)
+            {
+                combat.ReplaceFrontPet(1, uint8(nextSlot));
+                trainerSwitch = true;
+                // The new pet can fall to something left on the field.
+                if (duel.trainerTeam[nextSlot].Health) break;
+            }
+    duel.activeSlot = combat.GetActive(0);
+    duel.trainerActiveSlot = combat.GetActive(1);
+    duel.ally = duel.playerTeam[duel.activeSlot];
+    duel.foe = duel.trainerTeam[duel.trainerActiveSlot];
     bool noPlayerPetsAlive = std::none_of(duel.playerTeam.begin(), duel.playerTeam.end(), [](CombatPet const& pet) { return pet.Health != 0; });
     bool noTrainerPetsAlive = duel.trainerBattle && std::none_of(duel.trainerTeam.begin(), duel.trainerTeam.end(), [](CombatPet const& pet) { return pet.Health != 0; });
     bool done = noPlayerPetsAlive || (duel.trainerBattle ? noTrainerPetsAlive : !duel.foe.Health);
@@ -1421,61 +1116,43 @@ void HandleInput(WorldSession* session, WorldPacket const& incoming)
     WorldPacket result(SMSG_SCENE_OBJECT_PET_BATTLE_ROUND_RESULT, 112, CONNECTION_TYPE_REALM);
     result << duel.sceneGuid;
     size_t const sceneOffset = result.wpos();
-    result << (round + (forcedReplacement ? 0 : 1)) << int8(!done && !duel.ally.Health ? 3 : 2) << uint32(int(attack.happened) + int(reply.happened) + int(captureThrown) + int(switchAttempt) + int(trainerSwitch));
+    result << (round + (forcedReplacement ? 0 : 1)) << int8(!done && !duel.ally.Health ? 3 : 2) << uint32(combat.GetEvents().size());
     for (uint8 side = 0; side < 2; ++side)
-        result << uint8(side == 0 ? (duel.ally.Health ? 0 : 9) : (duel.foe.Health ? 0 : 9)) << int8(side == 0 ? (duel.trapAbility && !done ? (duel.foe.Health && uint64(duel.foe.Health) * 100 <= uint64(duel.foe.MaxHealth) * 35 ? 1 : 4) : 0) : 2) << uint16(0);
+        result << uint8(!(side == 0 ? duel.ally : duel.foe).Health ? 9 : (combat.CanUseAbility(side) ? 0 : INPUT_FLAG_ABILITY_LOCKED) | (combat.CanSwap(side) ? 0 : INPUT_FLAG_SWAP_LOCKED)) << int8(side == 0 ? (duel.trapAbility && !done ? (duel.foe.Health && uint64(duel.foe.Health) * 100 <= uint64(duel.foe.MaxHealth) * 35 ? 1 : 4) : 0) : 2) << uint16(0);
     uint32 cooldownCount = uint32(duel.foe.Abilities.size());
     for (CombatPet const& pet : duel.playerTeam)
         cooldownCount += uint32(pet.Abilities.size());
     result << cooldownCount;
     std::vector<uint8> defeated;
-    auto effect = [&](StrikeResult const& strike, uint16 sequence, uint8 caster, uint8 opponent) {
-        Hit const& hit = strike.hit;
-        uint8 const target = hit.OnSelf() ? caster : opponent;
-        if (hit.aura && !(strike.flags & EVENT_FLAG_MISS)) { result << hit.effect << uint32(0) << uint16(0) << sequence; result << int32(1) << int32(caster) << uint8(1) << int32(1); result.WriteBits(1, 4); result.FlushBits(); result << int32(target) << int32(hit.effect) << int32(hit.auraAbility) << int32(hit.auraDuration) << int32(1); return; }
-        // A miss reports the unchanged health.
-        uint32 const hp = strike.targetHealth;
-        result << hit.effect << uint32(strike.flags | (hp == 0 ? uint32(EVENT_FLAG_KILLED) : 0)) << uint16(0) << sequence;
-        result << int32(0) << int32(caster) << uint8(1) << int32(1);
-        result.WriteBits(3, 4);
-        result.FlushBits();
-        result << int32(target) << int32(hp);
-        if (hp == 0 && std::find(defeated.begin(), defeated.end(), target) == defeated.end())
-            defeated.push_back(target);
-    };
-    auto captureEvent = [&](uint16 sequence)
-    {
-        result << captureEffectID << uint32(captureSucceeded ? 0 : 2) << uint16(0) << sequence;
-        result << int32(5) << int32(duel.activeSlot) << uint8(1) << int32(1);
-        result.WriteBits(4, 4); result.FlushBits();
-        result << int32(3) << int32(captureSucceeded);
-    };
     uint16 sequence = 0;
-    if (switchAttempt)
+    for (CombatEvent const& event : combat.GetEvents())
     {
-        uint8 front = duel.activeSlot;
-        result << uint32(0) << uint32(0) << uint16(0) << ++sequence;
-        result << int32(4) << int32(front) << uint8(0) << int32(1);
-        result.WriteBits(0, 4);
+        // Enum.PetbattleEffectType, target type
+        static constexpr std::pair<int32, uint8> EventTypes[] = { { 0, 3 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 0 }, { 5, 4 } };
+        auto const& [effectType, targetType] = EventTypes[size_t(event.Type)];
+        result << event.Effect << event.Flags << event.SourceAura << uint16(++sequence);
+        result << effectType << int32(event.Caster) << uint8(event.Type == CombatEvent::Kind::Swap ? 0 : 1) << int32(1);
+        result.WriteBits(targetType, 4);
         result.FlushBits();
-        result << int32(front);
-    }
-    auto writePlayerTurn = [&]()
-    {
-        if (captureThrown) captureEvent(++sequence);
-        if (attack.happened) effect(attack, ++sequence, uint8(duel.activeSlot), foeCombatIndex);
-    };
-    if (playerFirst) writePlayerTurn();
-    if (reply.happened) effect(reply, ++sequence, foeCombatIndex, uint8(duel.activeSlot));
-    if (!playerFirst) writePlayerTurn();
-    if (trainerSwitch)
-    {
-        uint8 const newFoeIndex = uint8(3 + duel.trainerActiveSlot);
-        result << uint32(0) << uint32(0) << uint16(0) << ++sequence;
-        result << int32(4) << int32(newFoeIndex) << uint8(0) << int32(1);
-        result.WriteBits(0, 4);
-        result.FlushBits();
-        result << int32(newFoeIndex);
+        result << int32(event.Target);
+        switch (event.Type)
+        {
+            case CombatEvent::Kind::Health:
+                result << int32(event.Value);
+                if (!event.Value && std::ranges::find(defeated, event.Target) == defeated.end())
+                    defeated.push_back(event.Target);
+                break;
+            case CombatEvent::Kind::AuraApply:
+            case CombatEvent::Kind::AuraCancel:
+            case CombatEvent::Kind::AuraChange:
+                result << int32(event.AuraInstance) << int32(event.AuraAbility) << event.AuraRemaining << event.AuraTurn;
+                break;
+            case CombatEvent::Kind::Trap:
+                result << int32(event.Value);
+                break;
+            case CombatEvent::Kind::Swap:
+                break;
+        }
     }
     for (CombatPet const& pet : duel.playerTeam)
         for (ActiveAbility const& ability : pet.Abilities) result << int32(ability.ID) << int16(ability.Cooldown) << int16(0) << int8(ability.Index) << uint8(pet.Slot);
@@ -1601,7 +1278,7 @@ void HandleInput(WorldSession* session, WorldPacket const& incoming)
             if (BattlePets::BattlePet* pet = mgr->GetPet(duel.ally.Guid))
             {
                 // Award XP to every pet that actually entered the battle, including pets later switched out.
-                if (duel.ally.Health && !duel.foe.Health && mgr->HasJournalLock())
+                if (!noPlayerPetsAlive && !duel.foe.Health && mgr->HasJournalLock())
                     for (CombatPet const& participant : duel.playerTeam)
                         if (participant.XpAwarded)
                             if (BattlePets::BattlePet* participantPet = mgr->GetPet(participant.Guid))
