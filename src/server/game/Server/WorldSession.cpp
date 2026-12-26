@@ -42,6 +42,7 @@
 #include "ObjectMgr.h"
 #include "OutdoorPvPMgr.h"
 #include "PacketUtilities.h"
+#include "PetBattle.h"
 #include "Player.h"
 #include "QueryHolder.h"
 #include "QueryResultStructured.h"
@@ -601,6 +602,8 @@ void WorldSession::LogoutPlayer(bool save)
 
     if (_player)
     {
+        PetBattles::Abandon(_player);
+
         if (!_player->GetLootGUID().IsEmpty())
             DoLootReleaseAll();
 
@@ -841,6 +844,29 @@ bool WorldSession::IsConnectionIdle() const
 
 void WorldSession::Handle_NULL(WorldPackets::Null& null)
 {
+    // Custom: pet battles have no packet classes and read the raw packet
+    switch (null.GetOpcode())
+    {
+        case CMSG_PET_BATTLE_REQUEST_WILD:
+            PetBattles::HandleRequestWild(this, *null.GetRawPacket());
+            return;
+        case CMSG_PET_BATTLE_REQUEST_UPDATE:
+            PetBattles::HandleRequestUpdate(this, *null.GetRawPacket());
+            return;
+        case CMSG_PET_BATTLE_QUIT_NOTIFY:
+        case CMSG_PET_BATTLE_FINAL_NOTIFY:
+            PetBattles::HandleExit(this, *null.GetRawPacket());
+            return;
+        case CMSG_PET_BATTLE_REPLACE_FRONT_PET:
+            PetBattles::HandleReplaceFrontPet(this, *null.GetRawPacket());
+            return;
+        case CMSG_PET_BATTLE_INPUT:
+            PetBattles::HandleInput(this, *null.GetRawPacket());
+            return;
+        default:
+            break;
+    }
+
     TC_LOG_ERROR("network.opcode", "Received unhandled opcode {} from {}", GetOpcodeNameForLogging(null.GetOpcode()), GetPlayerInfo());
 }
 

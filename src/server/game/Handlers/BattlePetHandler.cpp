@@ -37,9 +37,22 @@ void WorldSession::HandleBattlePetRequestJournalLock(WorldPackets::BattlePet::Ba
 
 void WorldSession::HandleBattlePetSetBattleSlot(WorldPackets::BattlePet::BattlePetSetBattleSlot& battlePetSetBattleSlot)
 {
-    if (BattlePets::BattlePet* pet = GetBattlePetMgr()->GetPet(battlePetSetBattleSlot.PetGuid))
-        if (WorldPackets::BattlePet::BattlePetSlot* slot = GetBattlePetMgr()->GetSlot(BattlePets::BattlePetSlot(battlePetSetBattleSlot.Slot)))
-            slot->Pet = pet->PacketInfo;
+    auto* mgr = GetBattlePetMgr();
+    auto* pet = mgr->GetPet(battlePetSetBattleSlot.PetGuid);
+    auto* slot = mgr->GetSlot(BattlePets::BattlePetSlot(battlePetSetBattleSlot.Slot));
+    if (!pet || !slot || slot->Pet.Guid == pet->PacketInfo.Guid)
+        return;
+    auto previousPet = slot->Pet;
+    for (size_t i = 0; i < mgr->GetSlots().size(); ++i)
+    {
+        auto* otherSlot = mgr->GetSlot(BattlePets::BattlePetSlot(i));
+        if (otherSlot && otherSlot != slot && otherSlot->Pet.Guid == pet->PacketInfo.Guid)
+        {
+            otherSlot->Pet = previousPet;
+            break;
+        }
+    }
+    slot->Pet = pet->PacketInfo;
 }
 
 void WorldSession::HandleBattlePetModifyName(WorldPackets::BattlePet::BattlePetModifyName& battlePetModifyName)

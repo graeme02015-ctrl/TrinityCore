@@ -78,6 +78,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "OutdoorPvPMgr.h"
+#include "PetBattle.h"
 #include "PetitionMgr.h"
 #include "Player.h"
 #include "PlayerDump.h"
@@ -1353,6 +1354,7 @@ bool World::SetInitialWorldSettings()
     LoadM2Cameras(m_dataPath);
     ///- Load GameTables
     LoadGameTables(m_dataPath);
+    PetBattles::Initialize();
 
     //Load weighted graph on taxi nodes path
     TaxiPathGraph::Initialize();
