@@ -103,6 +103,7 @@
 #include "PoolMgr.h"
 #include "PetitionMgr.h"
 #include "PhasingHandler.h"
+#include "PlayerBots.h"
 #include "PlayerChoice.h"
 #include "QueryCallback.h"
 #include "QueryHolder.h"
@@ -894,6 +895,8 @@ void Player::Update(uint32 p_time)
 {
     if (!IsInWorld())
         return;
+
+    PlayerBots::Update(this);
 
     // undelivered mail
     if (m_nextMailDelivereTime && m_nextMailDelivereTime <= GameTime::GetGameTime())

@@ -36,6 +36,7 @@
 #include "PartyPackets.h"
 #include "Pet.h"
 #include "Player.h"
+#include "PlayerBots.h"
 #include "UpdateData.h"
 #include "WorldSession.h"
 #ifdef ELUNA
@@ -916,6 +917,29 @@ void Group::SendUpdateToPlayer(Player* player, MemberSlot const* slot /*= nullpt
 
         partyUpdate.LfgInfos->MyStrangerCount = 0;
         partyUpdate.LfgInfos->MyKickVoteCount = 0;
+    }
+
+    // Custom: show the player's own bots in their party frames
+    std::size_t const maxMembers = isRaidGroup() ? MAX_RAID_SIZE : MAX_GROUP_SIZE;
+    for (Unit const* controlled : player->m_Controlled)
+    {
+        if (partyUpdate.PlayerList.size() >= maxMembers)
+            break;
+
+        Creature const* creature = Object::ToCreature(controlled);
+        PlayerBots::BotInfo const* bot = creature ? PlayerBots::GetActiveBot(player, creature) : nullptr;
+        if (!bot)
+            continue;
+
+        uint8 const subgroup = partyUpdate.PlayerList.size() / MAX_GROUP_SIZE;
+        WorldPackets::Party::PartyPlayerInfo& botInfo = partyUpdate.PlayerList.emplace_back();
+        botInfo.GUID = creature->GetGUID();
+        botInfo.Name = creature->GetName();
+        botInfo.Class = bot->Class;
+        botInfo.FactionGroup = Player::GetFactionGroupForRace(player->GetRace());
+        botInfo.Connected = true;
+        botInfo.Subgroup = subgroup;
+        botInfo.RolesAssigned = bot->Role;
     }
 
     player->SendDirectMessage(partyUpdate.Write());
