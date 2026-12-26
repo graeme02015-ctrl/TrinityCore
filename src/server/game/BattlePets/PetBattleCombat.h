@@ -94,6 +94,7 @@ struct CombatPet
     uint8 MultiTurn = 0;
     uint32 RampAbility = 0;
     uint8 RampUses = 0;
+    bool Revived = false;                       // Undead and Mechanical pets return once per battle
 };
 
 struct CombatAura
@@ -187,7 +188,12 @@ private:
     bool ApplyAura(Context& context, AbilityEffectRow const& row, uint8 target, int32 accuracy, int32 duration, int32 maxAllowed, bool ticksDownFirstRound);
     void RemoveAura(uint32 instance, bool expired);
     void RemoveAurasOfPet(uint8 pboid);
-    void Kill(Context& context, uint32 effect, uint8 target);
+    void Kill(Context& context, uint32 effect, uint8 target, bool bypassPassive);
+    bool HasPassive(uint8 pboid, int8 family) const;
+    void ApplyPassive(uint8 pboid, uint32 abilityId, int32 remaining, uint32 effect = 0);
+    void UpdatePassives();
+    void RunEndOfRoundPassives();
+    void OnDeath(uint8 pboid, bool bypassPassive);
     bool Swap(uint8 side, uint8 slot);
     void ForceSwap(uint8 side, uint16 type);
     double EstimateValue(uint8 side, uint32 abilityId) const;
@@ -198,6 +204,8 @@ private:
     std::vector<CombatEvent> _events;
     bool _acted[2] = { false, false };
     bool _replacedBeforeActing[2] = { false, false };
+    bool _reachedHalf[6] = { };         // Dragonkin pets that brought a target below half health
+    bool _beforeAuras = false;          // the auras of this round have yet to act
     uint8 _firstSide = 0;
     uint8 _depth = 0;
 };

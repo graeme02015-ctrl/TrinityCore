@@ -94,6 +94,7 @@ enum PetState : uint32
 {
     STATE_IS_DEAD                 = 1,
     STATE_STAT_SPEED              = 20,
+    STATE_IS_POISONED             = 21,
     STATE_MOD_DAMAGE_DEALT        = 23,
     STATE_MOD_DAMAGE_TAKEN        = 24,
     STATE_MOD_SPEED               = 25,
@@ -101,10 +102,12 @@ enum PetState : uint32
     STATE_UNTARGETABLE            = 29,
     STATE_LAST_HIT_TAKEN          = 31,
     STATE_LAST_HIT_DEALT          = 32,
+    STATE_IS_BURNING              = 34,
     STATE_TURN_LOCK               = 35,
     STATE_SWAP_OUT_LOCK           = 36,
     STATE_CRIT_CHANCE             = 40,
     STATE_ACCURACY                = 41,
+    STATE_IS_CHILLED              = 52,
     STATE_WEATHER_FIRST           = 53,
     STATE_WEATHER_LAST            = 63,
     STATE_MOD_HEALING_DEALT       = 65,
@@ -115,9 +118,11 @@ enum PetState : uint32
     STATE_FLAT_DAMAGE_DEALT       = 72,
     STATE_DODGE                   = 73,
     STATE_BLOCKED_ATTACK_COUNT    = 74,
+    STATE_IS_BLIND                = 82,
     STATE_FAMILY_DAMAGE_DEALT     = 87,
     STATE_FAMILY_ID               = 89,
     STATE_BLOCKS_BOTH_SIDES       = 123,
+    STATE_DEALT_DAMAGE_THIS_ROUND = 127,
     STATE_DEALT_KILLING_BLOW      = 302,
     STATE_CRIT_DAMAGE_BONUS       = 314,
     STATE_PERIODIC_DAMAGE_TAKEN   = 202
@@ -135,7 +140,8 @@ enum AbilityEvent : uint8
     ABILITY_EVENT_ABILITY         = 9,
     ABILITY_EVENT_SWAP_IN         = 10,
     ABILITY_EVENT_SWAP_OUT        = 11,
-    ABILITY_EVENT_ROUND_END_LATE  = 12
+    ABILITY_EVENT_ROUND_END_LATE  = 12,
+    ABILITY_EVENT_NONE            = 255         // of normal turns
 };
 
 constexpr uint8 TURN_TYPE_NORMAL = 0;
@@ -168,6 +174,65 @@ std::unordered_set<uint32> const FrontPositionAuras =
 std::unordered_set<uint32> const SelfSwapAbilities = { 1103, 1337, 1378, 1594, 1597, 1670, 1989, 2484 };
 constexpr uint32 AURA_APOCALYPSE_OWN_TEAM = 682;
 constexpr uint32 ABILITY_DISRUPTION = 1123;         // cleanses the enemy instead of the user
+
+// BattlePetAbility.PetTypeEnum and BattlePetSpecies.PetTypeEnum
+enum PetFamilies : int8
+{
+    FAMILY_HUMANOID, FAMILY_DRAGONKIN, FAMILY_FLYING, FAMILY_UNDEAD, FAMILY_CRITTER,
+    FAMILY_MAGIC, FAMILY_ELEMENTAL, FAMILY_BEAST, FAMILY_AQUATIC, FAMILY_MECHANICAL
+};
+
+// BattlePetState.db2 Passive_*, by family. A species or an ability that sets one to 0 turns the passive off.
+constexpr std::array<uint32, MAX_PET_FAMILIES> PassiveStates = { 44, 46, 45, 50, 42, 49, 47, 43, 51, 48 };
+
+// The passives are described in BattlePetAbility.db2, but not when they apply.
+constexpr uint32 AURA_BEAST = 237;              // +25% damage
+constexpr uint32 AURA_FLYING = 239;             // +50% speed
+constexpr uint32 AURA_UNDEAD = 242;             // cannot die, -25% damage, kills its holder when it ends
+constexpr uint32 AURA_MECHANICAL = 244;         // shows that Failsafe was used
+constexpr uint32 AURA_DRAGONKIN = 245;          // +50% damage
+constexpr uint32 ABILITY_FAILSAFE = 723;
+constexpr uint32 ABILITY_DAMNED = 724;
+constexpr uint32 ABILITY_RECOVERY = 726;
+constexpr uint32 ABILITY_MURDER_THE_INNOCENT = 2210;
+constexpr double MAGIC_MAX_DAMAGE = 0.35;       // of the maximum health, per hit
+constexpr double AQUATIC_PERIODIC_TAKEN = 0.5;
+constexpr double AQUATIC_PERIODIC_DEALT = 1.25;
+
+bool IsPassiveAura(uint32 abilityId)
+{
+    return abilityId == AURA_BEAST || abilityId == AURA_FLYING || abilityId == AURA_UNDEAD || abilityId == AURA_MECHANICAL || abilityId == AURA_DRAGONKIN;
+}
+
+// Weather effects that Elemental pets ignore.
+bool IsHarmfulWeatherState(uint32 state, int32 value)
+{
+    switch (state)
+    {
+        case STATE_IS_POISONED: case STATE_IS_BURNING: case STATE_IS_CHILLED: case STATE_IS_BLIND:
+            return true;
+        case STATE_ACCURACY: case STATE_MOD_HEALING_TAKEN: case STATE_MOD_HEALING_DEALT: case STATE_MOD_DAMAGE_DEALT: case STATE_MOD_SPEED:
+            return value < 0;
+        case STATE_MOD_DAMAGE_TAKEN: case STATE_FLAT_DAMAGE_TAKEN:
+            return value > 0;
+        default:
+            return false;
+    }
+}
+
+// Attacks that hit from a distance in time or from the field are not flagged as damage over time.
+bool IsDamageOverTime(AbilityEffectRow const& row)
+{
+    switch (row.BattlePetEffectPropertiesID)
+    {
+        case 24: case 179: case 62: case 68: case 363:
+            return row.Param[2] == 1;
+        case 29: case 169: case 96: case 170:
+            return row.Param[4] == 1;
+        default:
+            return false;
+    }
+}
 
 uint8 LastTurn(uint32 abilityId)
 {
@@ -257,6 +322,8 @@ struct CombatRound::Context
     uint8 Enemy = 0;            // target of hostile effects
     double Bonus = 1.0;
     bool Periodic = false;
+    bool DamageOverTime = false;
+    bool Weather = false;
     bool Drain = false;         // hostile aura, its healing goes to the caster
     bool Triggered = false;     // runs in response to an event
     bool LastHit = true;
@@ -268,6 +335,7 @@ struct CombatRound::Context
 CombatRound::CombatRound(std::vector<CombatPet>& allies, uint8 activeAlly, std::vector<CombatPet>& enemies, uint8 activeEnemy, CombatState& state)
     : _teams{ &allies, &enemies }, _active{ activeAlly, activeEnemy }, _state(state)
 {
+    UpdatePassives();
 }
 
 CombatPet* CombatRound::Find(uint8 pboid) const
@@ -303,7 +371,9 @@ int64 CombatRound::GetState(uint8 pboid, uint32 state) const
         for (auto const& [id, amount] : it->second)
             if (id == state) value += amount;
     for (CombatAura const& aura : _state.Auras)
-        if (Affects(aura, pboid)) value += AuraState(aura.Ability, state);
+        if (Affects(aura, pboid))
+            if (int32 const amount = AuraState(aura.Ability, state))
+                if (aura.Holder != PBOID_WEATHER || !IsHarmfulWeatherState(state, amount) || !HasPassive(pboid, FAMILY_ELEMENTAL)) value += amount;
     return value;
 }
 
@@ -371,6 +441,7 @@ bool CombatRound::Damage(Context& context, uint32 effect, uint8 target, double p
     context.LastDamage = 0;
     CombatPet* victim = Find(target);
     if (!victim || !victim->Health) return false;
+    if (context.Weather && HasPassive(target, FAMILY_ELEMENTAL)) return false;
 
     bool const direct = !context.Aura;
     CombatEvent event;
@@ -425,11 +496,25 @@ bool CombatRound::Damage(Context& context, uint32 effect, uint8 target, double p
                 if (Affects(aura, target)) amount += AuraState(aura.Ability, STATE_PERIODIC_DAMAGE_TAKEN) * aura.AttackBonus;
     }
 
+    bool const hostile = context.Weather || SideOf(context.Caster) != SideOf(target);
+    if (context.DamageOverTime && hostile)
+    {
+        if (HasPassive(target, FAMILY_AQUATIC)) amount *= AQUATIC_PERIODIC_TAKEN;
+        if (HasPassive(context.Caster, FAMILY_AQUATIC)) amount *= AQUATIC_PERIODIC_DEALT;
+    }
+    if (hostile && HasPassive(target, FAMILY_MAGIC)) amount = std::min(amount, victim->MaxHealth * MAGIC_MAX_DAMAGE);
+
     uint32 dealt = uint32(std::clamp(amount, 0.0, 1e9));
     if (!dealt && points > 0) event.Flags |= EVENT_FLAG_ABSORB;
     if (nonLethal || GetState(target, STATE_UNKILLABLE) > 0) dealt = std::min(dealt, victim->Health - 1);
     dealt = std::min(dealt, victim->Health);
+    bool const aboveHalf = uint64(victim->Health) * 2 >= victim->MaxHealth;
     victim->Health -= dealt;
+    if (dealt && SideOf(context.Caster) != SideOf(target))
+    {
+        if (CombatPet* caster = Find(context.Caster)) caster->States[STATE_DEALT_DAMAGE_THIS_ROUND] = 1;
+        if (aboveHalf && uint64(victim->Health) * 2 < victim->MaxHealth && HasPassive(context.Caster, FAMILY_DRAGONKIN)) _reachedHalf[context.Caster] = true;
+    }
     context.LastHit = true;
     context.LastDamage = dealt;
     if (!victim->Health) event.Flags |= EVENT_FLAG_SUCCESS_CHAIN;
@@ -451,7 +536,7 @@ bool CombatRound::Damage(Context& context, uint32 effect, uint8 target, double p
             RunAuraEvent(context.Caster, ABILITY_EVENT_DAMAGE_DEALT, target);
         }
     }
-    if (CombatPet const* pet = Find(target); pet && !pet->Health) RemoveAurasOfPet(target);
+    if (!victim->Health) OnDeath(target, false);
     return true;
 }
 
@@ -479,7 +564,7 @@ void CombatRound::Heal(Context& context, uint32 effect, uint8 target, double poi
     context.Shown = true;
 }
 
-void CombatRound::Kill(Context& context, uint32 effect, uint8 target)
+void CombatRound::Kill(Context& context, uint32 effect, uint8 target, bool bypassPassive)
 {
     CombatPet* pet = Find(target);
     if (!pet || !pet->Health) return;
@@ -492,7 +577,95 @@ void CombatRound::Kill(Context& context, uint32 effect, uint8 target)
     event.Flags = EVENT_FLAG_SUCCESS_CHAIN;
     _events.push_back(event);
     context.Shown = true;
-    RemoveAurasOfPet(target);
+    OnDeath(target, bypassPassive);
+}
+
+bool CombatRound::HasPassive(uint8 pboid, int8 family) const
+{
+    CombatPet const* pet = Find(pboid);
+    if (!pet || PetFamily(*pet) != family) return false;
+    uint32 const state = PassiveStates[family];
+    if (auto it = pet->States.find(state); it != pet->States.end()) return it->second != 0;
+    if (auto it = StatesBySpecies.find(pet->Species); it != StatesBySpecies.end())
+        for (auto const& [id, value] : it->second)
+            if (id == state) return value != 0;
+    return true;
+}
+
+void CombatRound::ApplyPassive(uint8 pboid, uint32 abilityId, int32 remaining, uint32 effect)
+{
+    CombatAura aura;
+    aura.Instance = _state.NextInstance;
+    _state.NextInstance = _state.NextInstance >= 0x7FFF ? 1 : _state.NextInstance + 1; // sent as uint16
+    aura.Ability = abilityId;
+    aura.Caster = aura.Holder = pboid;
+    aura.AttackBonus = AttackBonus(pboid);
+    aura.Remaining = remaining;
+    _state.Auras.push_back(aura);
+
+    CombatEvent event;
+    event.Type = CombatEvent::Kind::AuraApply;
+    event.Effect = effect;
+    event.Caster = event.Target = pboid;
+    event.AuraInstance = aura.Instance;
+    event.AuraAbility = abilityId;
+    event.AuraRemaining = aura.Remaining;
+    event.AuraTurn = aura.Turn;
+    _events.push_back(event);
+}
+
+// Passives that depend on the pet's own health. Not called while effects run, because it changes the list of auras.
+void CombatRound::UpdatePassives()
+{
+    for (uint8 pboid = 0; pboid < PBOID_ALLY_PAD; ++pboid)
+    {
+        CombatPet const* pet = Find(pboid);
+        if (!pet || !pet->Health) continue;
+        uint32 aura = 0;
+        bool active = false;
+        if (HasPassive(pboid, FAMILY_BEAST)) { aura = AURA_BEAST; active = uint64(pet->Health) * 2 < pet->MaxHealth; }
+        else if (HasPassive(pboid, FAMILY_FLYING)) { aura = AURA_FLYING; active = uint64(pet->Health) * 2 > pet->MaxHealth; }
+        else continue;
+        auto found = std::ranges::find_if(_state.Auras, [&](CombatAura const& a) { return a.Ability == aura && a.Holder == pboid; });
+        if (active && found == _state.Auras.end()) ApplyPassive(pboid, aura, -1);
+        else if (!active && found != _state.Auras.end()) RemoveAura(found->Instance, false);
+    }
+}
+
+void CombatRound::RunEndOfRoundPassives()
+{
+    for (uint8 pboid = 0; pboid < PBOID_ALLY_PAD; ++pboid)
+    {
+        if (!Alive(pboid)) continue;
+        if (_reachedHalf[pboid]) ApplyPassive(pboid, AURA_DRAGONKIN, 0); // for the next round
+        if (HasPassive(pboid, FAMILY_HUMANOID) && GetState(pboid, STATE_DEALT_DAMAGE_THIS_ROUND)) RunAbilityEvent(pboid, ABILITY_RECOVERY, ABILITY_EVENT_NONE);
+    }
+}
+
+void CombatRound::OnDeath(uint8 pboid, bool bypassPassive)
+{
+    RemoveAurasOfPet(pboid);
+    CombatPet* pet = Find(pboid);
+    if (bypassPassive || pet->Revived) return;
+    bool const undead = HasPassive(pboid, FAMILY_UNDEAD);
+    if (!undead && !HasPassive(pboid, FAMILY_MECHANICAL)) return;
+    pet->Revived = true;
+    for (AbilityTurnRow const& turn : TurnsForAbility(undead ? ABILITY_DAMNED : ABILITY_FAILSAFE))
+        for (AbilityEffectRow const& row : EffectsForTurn(turn.ID))
+        {
+            if (row.BattlePetEffectPropertiesID == 111)
+            {
+                pet->Health = std::clamp<uint32>(uint32(uint64(pet->MaxHealth) * row.Param[0] / 100), 1, pet->MaxHealth);
+                CombatEvent event;
+                event.Effect = row.ID;
+                event.Caster = event.Target = pboid;
+                event.Flags = EVENT_FLAG_HEAL;
+                event.Value = pet->Health;
+                _events.push_back(event);
+            }
+            // Undead pets get the rest of this round and the next one, or only the next one when this round is over.
+            else if (row.BattlePetEffectPropertiesID == 26 && pet->Health) ApplyPassive(pboid, row.AuraBattlePetAbilityID, row.Param[2] < 0 || _beforeAuras ? row.Param[2] : row.Param[2] - 1, row.ID);
+        }
 }
 
 bool CombatRound::ApplyAura(Context& context, AbilityEffectRow const& row, uint8 target, int32 accuracy, int32 duration, int32 maxAllowed, bool ticksDownFirstRound)
@@ -515,6 +688,23 @@ bool CombatRound::ApplyAura(Context& context, AbilityEffectRow const& row, uint8
                 event.Target = target;
                 event.SourceAura = context.Aura;
                 event.Flags = GetState(target, STATE_DODGE) > 0 || GetState(target, STATE_UNTARGETABLE) > 0 ? EVENT_FLAG_DODGE : EVENT_FLAG_MISS;
+                event.Value = Find(target)->Health;
+                _events.push_back(event);
+                context.Shown = true;
+            }
+            return false;
+        }
+        if (context.Weather && HasPassive(target, FAMILY_ELEMENTAL)) return false;
+        if ((context.Weather || SideOf(target) != SideOf(context.Caster)) && HasPassive(target, FAMILY_CRITTER) && (AuraState(ability, STATE_TURN_LOCK) > 0 || AuraState(ability, STATE_SWAP_OUT_LOCK) > 0))
+        {
+            if (!context.Shown)
+            {
+                CombatEvent event;
+                event.Effect = row.ID;
+                event.Caster = context.Caster;
+                event.Target = target;
+                event.SourceAura = context.Aura;
+                event.Flags = EVENT_FLAG_IMMUNE;
                 event.Value = Find(target)->Health;
                 _events.push_back(event);
                 context.Shown = true;
@@ -614,6 +804,7 @@ void CombatRound::RunAuraTurn(CombatAura const& aura, AbilityTurnRow const& turn
     context.Enemy = friendly || (aura.Holder == PBOID_WEATHER && triggered) ? other : holder;
     context.Bonus = aura.AttackBonus;
     context.Periodic = !triggered;
+    context.Weather = aura.Holder == PBOID_WEATHER;
     context.Drain = !friendly && aura.Holder != PBOID_WEATHER;
     context.Triggered = triggered;
     context.Shown = true;
@@ -640,7 +831,7 @@ void CombatRound::RunAuraEvent(uint8 pboid, uint8 event, uint8 other)
 void CombatRound::RunAbilityEvent(uint8 pboid, uint32 abilityId, uint8 event)
 {
     for (AbilityTurnRow const& turn : TurnsForAbility(abilityId))
-        if (turn.TurnTypeEnum == TURN_TYPE_TRIGGERED && turn.EventTypeEnum == event)
+        if ((turn.TurnTypeEnum == TURN_TYPE_TRIGGERED || event == ABILITY_EVENT_NONE) && turn.EventTypeEnum == event)
         {
             Context context;
             context.Ability = abilityId;
@@ -670,6 +861,7 @@ bool CombatRound::RunEffect(Context& context, AbilityEffectRow const& row, uint8
     int16 const* const p = row.Param;
     uint16 const type = row.BattlePetEffectPropertiesID;
     uint8 self = context.Self, enemy = context.Enemy;
+    context.DamageOverTime = context.Aura && IsDamageOverTime(row);
     if (!context.Aura && !context.Triggered)
     {
         self = context.Self = Front(SideOf(context.Caster)); // the user may have swapped itself out
@@ -793,7 +985,10 @@ bool CombatRound::RunEffect(Context& context, AbilityEffectRow const& row, uint8
         }
         case 135:   // the user of an ability, the holder of an aura
             if (p[2] && GetState(self, p[2])) break;
-            Kill(context, row.ID, context.Aura ? context.Self : context.Caster);
+            // Sacrificing itself does not bring a pet back.
+            if (context.Aura) Kill(context, row.ID, context.Self, p[4] != 0);
+            else if (context.Ability == ABILITY_MURDER_THE_INNOCENT) Kill(context, row.ID, enemy, false);
+            else Kill(context, row.ID, context.Caster, true);
             break;
 
         // ---- healing ----
@@ -918,7 +1113,7 @@ bool CombatRound::RunEffect(Context& context, AbilityEffectRow const& row, uint8
             uint8 const target = context.Ability == ABILITY_DISRUPTION ? enemy : self;
             std::vector<uint32> instances;
             for (CombatAura const& a : _state.Auras)
-                if (a.Holder != PBOID_WEATHER && Affects(a, target) && !AuraState(a.Ability, STATE_IS_OBJECT) && a.Ability != AURA_APOCALYPSE_OWN_TEAM && a.Ability != 683) instances.push_back(a.Instance);
+                if (a.Holder != PBOID_WEATHER && Affects(a, target) && !AuraState(a.Ability, STATE_IS_OBJECT) && a.Ability != AURA_APOCALYPSE_OWN_TEAM && a.Ability != 683 && !IsPassiveAura(a.Ability)) instances.push_back(a.Instance);
             for (uint32 instance : instances) RemoveAura(instance, false);
             break;
         }
@@ -1000,6 +1195,7 @@ void CombatRound::ForceSwap(uint8 side, uint16 type)
 void CombatRound::ReplaceFrontPet(uint8 side, uint8 slot)
 {
     Swap(side, slot);
+    UpdatePassives();
 }
 
 void CombatRound::UseAbility(uint8 casterPboid, uint32 abilityId)
@@ -1099,12 +1295,14 @@ void CombatRound::ProcessAuras()
 void CombatRound::Play(CombatAction ally, CombatAction enemy, std::function<CombatEvent()> const& throwTrap)
 {
     CombatAction actions[2] = { ally, enemy };
+    _beforeAuras = true;
     for (uint8 side = 0; side < 2; ++side)
     {
         for (CombatPet& pet : *_teams[side])
         {
             pet.States[STATE_WAS_DAMAGED_THIS_TURN] = 0;
             pet.States[STATE_DEALT_KILLING_BLOW] = 0;
+            pet.States[STATE_DEALT_DAMAGE_THIS_ROUND] = 0;
         }
         // Pets that are busy with a longer ability go on with it.
         if (CombatPet const* pet = Find(Front(side)); pet && pet->Health && pet->MultiTurnAbility)
@@ -1121,6 +1319,7 @@ void CombatRound::Play(CombatAction ally, CombatAction enemy, std::function<Comb
             _acted[side] = true;
         }
 
+    UpdatePassives();
     uint32 const used[2] = { actions[0].Type == CombatAction::Kind::Ability && CanUseAbility(0) ? actions[0].Ability : 0, actions[1].Type == CombatAction::Kind::Ability && CanUseAbility(1) ? actions[1].Ability : 0 };
     uint8 const users[2] = { Front(0), Front(1) };
     for (uint8 side = 0; side < 2; ++side)
@@ -1135,7 +1334,9 @@ void CombatRound::Play(CombatAction ally, CombatAction enemy, std::function<Comb
     else if (_acted[1]) _firstSide = 1;
 
     Act(_firstSide, actions[_firstSide], throwTrap);
+    UpdatePassives();
     Act(!_firstSide, actions[!_firstSide], throwTrap);
+    UpdatePassives();
 
     for (uint8 event : { ABILITY_EVENT_ROUND_END, ABILITY_EVENT_ROUND_END_LATE })
         for (uint8 side = 0; side < 2; ++side)
@@ -1143,7 +1344,10 @@ void CombatRound::Play(CombatAction ally, CombatAction enemy, std::function<Comb
             if (used[side]) RunAbilityEvent(users[side], used[side], event);
             if (event == ABILITY_EVENT_ROUND_END) RunAuraEvent(Front(side), event, Front(!side));
         }
+    _beforeAuras = false;
     ProcessAuras();
+    RunEndOfRoundPassives();
+    UpdatePassives();
 
     for (std::vector<CombatPet>* team : _teams)
         for (CombatPet& pet : *team)
