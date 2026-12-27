@@ -3474,7 +3474,7 @@ class spell_dh_sigil_of_flame : public SpellScript
     }
 };
 
-// Called by 204598 - Sigil of Flame
+// Called by 198013 - Eye Beam, 452497 - Abyssal Gaze, 473728 - Void Ray and 204598 - Sigil of Flame
 class spell_dh_student_of_suffering : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -3625,7 +3625,7 @@ class spell_dh_violent_transformation : public AuraScript
         if (target->HasAura(SPELL_DH_VENGEANCE_DEMON_HUNTER))
             target->GetSpellHistory()->ResetCooldown(SPELL_DH_FEL_DEVASTATION, true);
         else
-            target->GetSpellHistory()->RestoreCharge(sSpellMgr->AssertSpellInfo(SPELL_DH_IMMOLATION_AURA, GetCastDifficulty())->ChargeCategoryId);
+            target->GetSpellHistory()->ResetCharges(sSpellMgr->AssertSpellInfo(SPELL_DH_IMMOLATION_AURA, GetCastDifficulty())->ChargeCategoryId);
     }
 
     void Register() override
@@ -6628,6 +6628,392 @@ class spell_dh_eternal_hunt_blade_dance : public SpellScript
     }
 };
 
+/*
+ * Fel-Scarred hero talents (Havoc side)
+ * Rules not found in spell data follow SimulationCraft:
+ * - casting Metamorphosis readies one Demonsurge for each empowered ability
+ * - Eye Beam with Demonic readies only those of Annihilation and Death Sweep, also when already in demon form
+ */
+enum DemonHunterFelScarredSpells
+{
+    SPELL_DH_ABYSSAL_GAZE                          = 452497,
+    SPELL_DH_BURNING_BLADES_DOT                    = 453177,
+    SPELL_DH_CONSUMING_FIRE                        = 452487,
+    SPELL_DH_DEATH_SWEEP                           = 210152,
+    SPELL_DH_DEMONIC_INTENSITY_BUFF                = 452489,
+    SPELL_DH_DEMONSURGE_DAMAGE                     = 452416,
+    SPELL_DH_DEMONSURGE_TRIGGER                    = 453323,
+    SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY         = 1238696,
+    SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT              = 453286,
+    SPELL_DH_UNDYING_EMBERS_TALENT                 = 1272405
+};
+
+// 452402 - Demonsurge
+// Remembers which abilities can still cause a Demonsurge
+class spell_dh_demonsurge_talent : public AuraScript
+{
+public:
+    static void Ready(Unit const* unit, std::initializer_list<uint32> spellIds)
+    {
+        if (spell_dh_demonsurge_talent* script = GetTalentScript(unit))
+            script->_readySpells.insert(spellIds);
+    }
+
+    static bool TryUse(Unit const* unit, uint32 spellId)
+    {
+        spell_dh_demonsurge_talent* script = GetTalentScript(unit);
+        return script && script->_readySpells.erase(spellId) > 0;
+    }
+
+    static void Clear(Unit const* unit)
+    {
+        if (spell_dh_demonsurge_talent* script = GetTalentScript(unit))
+            script->_readySpells.clear();
+    }
+
+private:
+    static spell_dh_demonsurge_talent* GetTalentScript(Unit const* unit)
+    {
+        Aura const* talent = unit->GetAura(SPELL_DH_DEMONSURGE_TALENT);
+        return talent ? talent->GetScript<spell_dh_demonsurge_talent>() : nullptr;
+    }
+
+    void Register() override
+    {
+    }
+
+    std::set<uint32> _readySpells;
+};
+
+// 452402 - Demonsurge (attached to 201427 - Annihilation, 210152 - Death Sweep, 452487 - Consuming Fire and 452497 - Abyssal Gaze)
+class spell_dh_demonsurge : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMONSURGE_TRIGGER, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY, SPELL_DH_DEMONSURGE_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_DEMONSURGE_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (!spell_dh_demonsurge_talent::TryUse(caster, GetSpellInfo()->Id))
+            return;
+
+        // Explodes after 0.45 sec, or 0.7 sec for Death Sweep
+        caster->CastSpell(caster, GetSpellInfo()->Id == SPELL_DH_DEATH_SWEEP ? SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY : SPELL_DH_DEMONSURGE_TRIGGER, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_demonsurge::HandleAfterCast);
+    }
+};
+
+// 452402 - Demonsurge and 452415 - Demonic Intensity (attached to 191427 - Metamorphosis)
+class spell_dh_demonsurge_metamorphosis : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMONIC_INTENSITY_TALENT, SPELL_DH_DEMONIC_INTENSITY_BUFF, SPELL_DH_CONSUMING_FIRE, SPELL_DH_ABYSSAL_GAZE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_DEMONIC_INTENSITY_TALENT);
+    }
+
+    // Demon form gained from Demonic doesn't empower Immolation Aura and Eye Beam
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        caster->CastSpell(caster, SPELL_DH_DEMONIC_INTENSITY_BUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+        spell_dh_demonsurge_talent::Ready(caster, { SPELL_DH_CONSUMING_FIRE, SPELL_DH_ABYSSAL_GAZE });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_demonsurge_metamorphosis::HandleAfterCast);
+    }
+};
+
+// 452402 - Demonsurge and 1272453 - Volatile Instinct (attached to 162264 - Metamorphosis)
+class spell_dh_demonsurge_form : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMONSURGE_DAMAGE, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY, SPELL_DH_VOLATILE_INSTINCT_TALENT,
+            SPELL_DH_DEMONIC_INTENSITY_BUFF, SPELL_DH_ANNIHILATION, SPELL_DH_DEATH_SWEEP });
+    }
+
+    // Also happens when Metamorphosis is cast while already in demon form. Demonic only extends an existing form.
+    void HandleApply(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* target = GetTarget();
+        if (!target->HasAura(SPELL_DH_DEMONSURGE_TALENT))
+            return;
+
+        target->RemoveAurasDueToSpell(SPELL_DH_DEMONSURGE_DAMAGE);
+        spell_dh_demonsurge_talent::Ready(target, { SPELL_DH_ANNIHILATION, SPELL_DH_DEATH_SWEEP });
+
+        if (target->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
+            target->CastSpell(target, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY, CastSpellExtraArgsInit{
+                .TriggerFlags = HavocTalents::TriggerFlags,
+                .TriggeringAura = aurEff
+            });
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* target = GetTarget();
+        target->RemoveAurasDueToSpell(SPELL_DH_DEMONIC_INTENSITY_BUFF);
+        target->RemoveAurasDueToSpell(SPELL_DH_DEMONSURGE_DAMAGE);
+        spell_dh_demonsurge_talent::Clear(target);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_demonsurge_form::HandleApply, EFFECT_0, SPELL_AURA_TRANSFORM, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_demonsurge_form::HandleRemove, EFFECT_0, SPELL_AURA_TRANSFORM, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 213410 - Demonic (attached to 198013 - Eye Beam and 452497 - Abyssal Gaze)
+class spell_dh_demonsurge_demonic : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMONIC, SPELL_DH_ANNIHILATION, SPELL_DH_DEATH_SWEEP });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_DEMONIC);
+    }
+
+    void HandleAfterCast() const
+    {
+        spell_dh_demonsurge_talent::Ready(GetCaster(), { SPELL_DH_ANNIHILATION, SPELL_DH_DEATH_SWEEP });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_demonsurge_demonic::HandleAfterCast);
+    }
+};
+
+// 452416 - Demonsurge
+class spell_dh_demonsurge_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMONIC_INTENSITY_TALENT });
+    }
+
+    // Growing damage is part of Demonic Intensity
+    void PreventDamageBonus(WorldObject*& target) const
+    {
+        if (!GetCaster()->HasAura(SPELL_DH_DEMONIC_INTENSITY_TALENT))
+            target = nullptr;
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_dh_demonsurge_damage::PreventDamageBonus, EFFECT_1, TARGET_UNIT_CASTER);
+    }
+};
+
+// 452487 - Consuming Fire
+class spell_dh_consuming_fire : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_IMMOLATION_AURA });
+    }
+
+    // Both share the same charges, which are already spent by this spell
+    void HandleImmolationAura(SpellEffIndex /*effIndex*/) const
+    {
+        GetCaster()->CastSpell(GetCaster(), SPELL_DH_IMMOLATION_AURA, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags | TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        OnEffectHit += SpellEffectFn(spell_dh_consuming_fire::HandleImmolationAura, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 452408 - Burning Blades (Havoc, see spell_dh_burning_blades_devourer for the other half)
+class spell_dh_burning_blades_havoc : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BURNING_BLADES_DOT, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_BURNING_BLADES_DOT, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+    }
+
+    static bool CheckProc(AuraScript const& script, ProcEventInfo const& eventInfo)
+    {
+        Player const* player = Object::ToPlayer(script.GetUnitOwner());
+        if (!player || player->GetPrimarySpecialization() != ChrSpecialization::DemonHunterHavoc)
+            return false;
+
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        if (!damageInfo || !damageInfo->GetDamage())
+            return false;
+
+        SpellInfo const* spellInfo = damageInfo->GetSpellInfo();
+        if (!spellInfo)
+            return (eventInfo.GetTypeMask() & PROC_FLAG_DEAL_MELEE_SWING) != 0;
+
+        switch (spellInfo->Id)
+        {
+            case SPELL_DH_CHAOS_STRIKE_OH:
+            case SPELL_DH_CHAOS_STRIKE_MH:
+            case SPELL_DH_ANNIHILATION_OH:
+            case SPELL_DH_ANNIHILATION_MH:
+            case SPELL_DH_THROW_GLAIVE_DAMAGE:
+            case SPELL_DH_FURIOUS_THROWS_DAMAGE:
+            case SPELL_DH_FIRST_BLOOD_BLADE_DANCE:
+            case SPELL_DH_FIRST_BLOOD_BLADE_DANCE_FINAL:
+            case SPELL_DH_FIRST_BLOOD_DEATH_SWEEP:
+            case SPELL_DH_FIRST_BLOOD_DEATH_SWEEP_FINAL:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The core adds what is left of the previous damage over time effect to the new one
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        Unit* target = eventInfo.GetActionTarget();
+        if (!target || !target->IsAlive())
+            return;
+
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_BURNING_BLADES_DOT, GetCastDifficulty())->GetEffect(EFFECT_0);
+        SpellEffectValue amount = CalculatePct(SpellEffectValue(eventInfo.GetDamageInfo()->GetDamage()), aurEff->GetAmount()) / dot.GetPeriodicTickCount();
+        GetTarget()->CastSpell(target, SPELL_DH_BURNING_BLADES_DOT, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, amount } }
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_burning_blades_havoc::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_burning_blades_havoc::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 452406 - Set Fire to the Pain
+class spell_dh_set_fire_to_the_pain : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        return damageInfo && damageInfo->GetDamage() && !(damageInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_FIRE)
+            && eventInfo.GetActor() != eventInfo.GetActionTarget();
+    }
+
+    // The other effect of the talent already took this part out of the hit
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        float delayedPct = aurEff->GetAmount();
+        if (delayedPct <= 0.0f || delayedPct >= 100.0f)
+            return;
+
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT, GetCastDifficulty())->GetEffect(EFFECT_0);
+        SpellEffectValue amount = eventInfo.GetDamageInfo()->GetDamage() * delayedPct / (100.0f - delayedPct) / dot.GetPeriodicTickCount();
+        GetTarget()->CastSpell(GetTarget(), SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, amount } }
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_set_fire_to_the_pain::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_set_fire_to_the_pain::HandleProc, EFFECT_1, SPELL_AURA_DUMMY);
+    }
+};
+
+// 1272405 - Undying Embers (attached to 258920 - Immolation Aura and 1241937 - Soul Immolation)
+class spell_dh_undying_embers : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_UNDYING_EMBERS_TALENT, EFFECT_1 } });
+    }
+
+    void HandleAfterRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE)
+            return;
+
+        Unit* target = GetTarget();
+        AuraEffect const* chance = target->GetAuraEffect(SPELL_DH_UNDYING_EMBERS_TALENT, GetId() == SPELL_DH_IMMOLATION_AURA ? EFFECT_0 : EFFECT_1);
+        if (!chance || !roll_chance(chance->GetAmount()))
+            return;
+
+        // Only the aura returns. It is not a new cast, so there is no initial damage or Fury.
+        target->m_Events.AddEventAtOffset([target, spellId = GetId()]
+        {
+            if (target->IsAlive())
+                target->AddAura(spellId, target);
+        }, 300ms);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_undying_embers::HandleAfterRemove, EFFECT_0, SPELL_AURA_ANY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 452411 - Untethered Fury
+class spell_dh_untethered_fury : public AuraScript
+{
+    bool Load() override
+    {
+        return GetUnitOwner()->IsPlayer();
+    }
+
+    // Each specialization has its own amount
+    template <ChrSpecialization Spec>
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (GetUnitOwner()->ToPlayer()->GetPrimarySpecialization() != Spec)
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_untethered_fury::CalculateAmount<ChrSpecialization::DemonHunterHavoc>, EFFECT_0, SPELL_AURA_MOD_MAX_POWER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_untethered_fury::CalculateAmount<ChrSpecialization::DemonHunterDevourer>, EFFECT_1, SPELL_AURA_MOD_MAX_POWER);
+    }
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -6837,4 +7223,17 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_eternal_hunt);
     RegisterSpellScript(spell_dh_eternal_hunt_eye_beam);
     RegisterSpellScript(spell_dh_eternal_hunt_blade_dance);
+
+    // Fel-Scarred
+    RegisterSpellScript(spell_dh_demonsurge_talent);
+    RegisterSpellScript(spell_dh_demonsurge);
+    RegisterSpellScript(spell_dh_demonsurge_metamorphosis);
+    RegisterSpellScript(spell_dh_demonsurge_form);
+    RegisterSpellScript(spell_dh_demonsurge_demonic);
+    RegisterSpellScript(spell_dh_demonsurge_damage);
+    RegisterSpellScript(spell_dh_consuming_fire);
+    RegisterSpellScript(spell_dh_burning_blades_havoc);
+    RegisterSpellScript(spell_dh_set_fire_to_the_pain);
+    RegisterSpellScript(spell_dh_undying_embers);
+    RegisterSpellScript(spell_dh_untethered_fury);
 }
