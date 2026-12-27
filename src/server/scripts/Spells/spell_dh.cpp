@@ -4061,6 +4061,7 @@ enum DemonHunterAnnihilatorSpells
     SPELL_DH_VOIDFALL_BUILDING                     = 1256301,
     SPELL_DH_VOIDFALL_METEOR_DEVOURER              = 1256304,
     SPELL_DH_VOIDFALL_METEOR_VENGEANCE             = 1256303,
+    SPELL_DH_VOIDFALL_METEOR_VENGEANCE_AREA        = 1266127,
     SPELL_DH_VOIDFALL_SPENDING                     = 1256302,
     SPELL_DH_VOIDFALL_TALENT                       = 1253304,
     SPELL_DH_WORLD_KILLER_METEOR_DEVOURER          = 1256618,
@@ -4871,6 +4872,22 @@ public:
         _used = true;
         unit->RemoveAurasDueToSpell(_inCombatBuff);
         unit->RemoveAurasDueToSpell(_outOfCombatBuff);
+
+        // Used without starting a fight: becomes available again
+        if (!unit->IsInCombat())
+            unit->m_Events.AddEventAtOffset([unit, talentId = _talent]()
+            {
+                if (unit->IsInCombat())
+                    return;
+
+                if (Aura const* talent = unit->GetAura(talentId))
+                    if (spell_dh_combat_opener* script = talent->GetScript<spell_dh_combat_opener>())
+                    {
+                        script->_used = false;
+                        script->UpdateBuffs(false);
+                    }
+            }, 5s);
+
         return true;
     }
 };
@@ -5371,27 +5388,6 @@ namespace VengeanceTalents
     {
         return caster->IsValidAttackTarget(target) && (caster->IsHostileTo(target) || caster->IsInCombatWith(target));
     }
-
-    // Enemies close to a position, the current target first and then by distance
-    Unit* SelectEnemyNear(Unit* caster, Position const& position, float range)
-    {
-        if (Player const* player = caster->ToPlayer())
-            if (Unit* selected = player->GetSelectedUnit())
-                if (selected->IsAlive() && caster->IsValidAttackTarget(selected) && selected->IsInDist(position, range + selected->GetCombatReach()))
-                    return selected;
-
-        std::vector<Unit*> targets;
-        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(caster, caster, caster->GetExactDist(position) + range);
-        Trinity::UnitListSearcher searcher(caster, targets, check);
-        Cell::VisitAllObjects(caster, searcher, caster->GetExactDist(position) + range);
-        std::erase_if(targets, [&](Unit const* target)
-        {
-            return !IsHostileTarget(caster, target) || !target->IsInDist(position, range + target->GetCombatReach());
-        });
-
-        auto nearest = std::ranges::min_element(targets, {}, [&](Unit const* target) { return target->GetExactDistSq(position); });
-        return nearest != targets.end() ? *nearest : nullptr;
-    }
 }
 
 // Range in which abilities can consume Soul Fragments
@@ -5528,7 +5524,8 @@ class spell_dh_spirit_bomb : public SpellScript
 
         if (Aura const* soulBarrier = caster->GetAura(SPELL_DH_SOUL_BARRIER_TALENT))
             if (soulBarrier->HasEffect(EFFECT_0) && soulBarrier->HasEffect(EFFECT_1))
-                caster->CastSpell(caster, SPELL_DH_SOUL_BARRIER_ABSORB, CastSpellExtraArgs(VengeanceTalents::TriggerFlags)
+                // Has the cooldown and global cooldown of the ability it once was
+                caster->CastSpell(caster, SPELL_DH_SOUL_BARRIER_ABSORB, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
                     .AddSpellMod(SPELLVALUE_BASE_POINT0, CalculatePct(SpellEffectValue(caster->GetMaxHealth()),
                         soulBarrier->GetEffect(EFFECT_0)->GetAmount() + soulBarrier->GetEffect(EFFECT_1)->GetAmount() * consumed)));
 
@@ -5939,18 +5936,29 @@ class spell_dh_ruinous_bulwark : public SpellScript
             && ValidateSpellEffect({ { SPELL_DH_RUINOUS_BULWARK_TALENT, EFFECT_1 } });
     }
 
+    void HandleHit()
+    {
+        // Overhealing counts too, but it is already removed from the amount in AfterHit
+        _heal = GetHitHeal();
+        if (_heal > 0 && IsHitCrit())
+            _heal = Unit::SpellCriticalHealingBonus(GetCaster(), GetSpellInfo(), _heal, nullptr);
+    }
+
     void HandleAfterHit() const
     {
         // Effect 1 is not an aura
-        if (GetHitHeal() > 0 && GetCaster()->HasAura(SPELL_DH_RUINOUS_BULWARK_TALENT))
-            VengeanceTalents::AddAbsorb(GetCaster(), SPELL_DH_RUINOUS_BULWARK_ABSORB, CalculatePct(SpellEffectValue(GetHitHeal()),
+        if (_heal > 0 && GetCaster()->HasAura(SPELL_DH_RUINOUS_BULWARK_TALENT))
+            VengeanceTalents::AddAbsorb(GetCaster(), SPELL_DH_RUINOUS_BULWARK_ABSORB, CalculatePct(SpellEffectValue(_heal),
                 sSpellMgr->AssertSpellInfo(SPELL_DH_RUINOUS_BULWARK_TALENT, DIFFICULTY_NONE)->GetEffect(EFFECT_1).CalcValue(GetCaster())));
     }
 
     void Register() override
     {
+        OnHit += SpellHitFn(spell_dh_ruinous_bulwark::HandleHit);
         AfterHit += SpellHitFn(spell_dh_ruinous_bulwark::HandleAfterHit);
     }
+
+    int32 _heal = 0;
 };
 
 // 389724 - Felfire Fist and 1253676 - Doomsayer (attached to 189110 - Infernal Strike)
@@ -5958,7 +5966,7 @@ class spell_dh_infernal_strike_talents : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_SIGIL_OF_FLAME, SPELL_DH_VOIDFALL_METEOR_VENGEANCE, SPELL_DH_WORLD_KILLER_METEOR_VENGEANCE })
+        return ValidateSpellInfo({ SPELL_DH_SIGIL_OF_FLAME, SPELL_DH_VOIDFALL_METEOR_VENGEANCE_AREA })
             && ValidateSpellEffect({ { SPELL_DH_DOOMSAYER_TALENT, EFFECT_2 } });
     }
 
@@ -5971,18 +5979,19 @@ class spell_dh_infernal_strike_talents : public SpellScript
 
     void HandleAfterCast() const
     {
-        static constexpr float MeteorTargetRange = 10.0f;
-
         Unit* caster = GetCaster();
         WorldLocation const* dest = GetExplTargetDest();
         if (!dest)
             return;
 
-        // The meteor needs an enemy where the leap ends, otherwise it is kept for the next one
-        AuraEffect const* doomsayer = caster->GetAuraEffect(SPELL_DH_DOOMSAYER_TALENT, EFFECT_2);
-        Unit* target = doomsayer ? VengeanceTalents::SelectEnemyNear(caster, *dest, MeteorTargetRange) : nullptr;
-        if (target && TryConsume(caster, SPELL_DH_DOOMSAYER_TALENT))
-            Annihilator::FireMeteors(caster, target, doomsayer->GetAmountAsInt(), false, false);
+        // The meteors fall where the leap ends, like the sigil they don't need an enemy there
+        if (AuraEffect const* doomsayer = caster->GetAuraEffect(SPELL_DH_DOOMSAYER_TALENT, EFFECT_2))
+            if (TryConsume(caster, SPELL_DH_DOOMSAYER_TALENT))
+                for (int32 i = 0; i < doomsayer->GetAmountAsInt(); ++i)
+                    caster->CastSpell(dest->GetPosition(), SPELL_DH_VOIDFALL_METEOR_VENGEANCE_AREA, CastSpellExtraArgsInit{
+                        .TriggerFlags = DevourerSouls::TriggerFlags,
+                        .TriggeringSpell = GetSpell()
+                    });
 
         if (TryConsume(caster, SPELL_DH_FELFIRE_FIST_TALENT))
             caster->CastSpell(dest->GetPosition(), SPELL_DH_SIGIL_OF_FLAME, CastSpellExtraArgsInit{
