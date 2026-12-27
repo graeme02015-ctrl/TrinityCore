@@ -1390,6 +1390,13 @@ struct npc_training_dummy : NullCreatureAI
 
     void DamageTaken(Unit* attacker, uint32& damage, DamageEffectType damageType, SpellInfo const* /*spellInfo = nullptr*/) override
     {
+        // Lose health like a real target, otherwise execute range is never reached here while the client already offers those abilities.
+        // The dummy never dies, it goes back to full health instead.
+        if (uint64 health = me->GetHealth(); damage < health)
+            me->SetHealth(health - damage);
+        else
+            me->SetFullHealth();
+
         damage = 0;
 
         if (!attacker || damageType == DOT)
@@ -1412,6 +1419,10 @@ struct npc_training_dummy : NullCreatureAI
                     it->second->EndCombat();
 
                 itr = _combatTimer.erase(itr);
+
+                // Start the next fight at full health
+                if (_combatTimer.empty())
+                    me->SetFullHealth();
             }
             else
                 ++itr;
