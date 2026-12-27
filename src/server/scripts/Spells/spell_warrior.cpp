@@ -22,8 +22,13 @@
  */
 
 #include "ScriptMgr.h"
+#include "AreaTrigger.h"
+#include "AreaTriggerAI.h"
 #include "CellImpl.h"
+#include "Containers.h"
+#include "GameTime.h"
 #include "GridNotifiers.h"
+#include "Group.h"
 #include "Map.h"
 #include "MoveSpline.h"
 #include "ObjectAccessor.h"
@@ -34,108 +39,285 @@
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
 #include "SpellScript.h"
+#include "TaskScheduler.h"
 
 enum WarriorSpells
 {
-    SPELL_WARRIOR_ALWAYS_ANGRY                      = 280270,
-    SPELL_WARRIOR_AVATAR                            = 107574,
-    SPELL_WARRIOR_BLADESTORM                        = 227847,
-    SPELL_WARRIOR_BLADESTORM_PERIODIC_WHIRLWIND     = 50622,
-    SPELL_WARRIOR_BLOODSURGE_ENERGIZE               = 384362,
-    SPELL_WARRIOR_BLOODTHIRST_HEAL                  = 117313,
-    SPELL_WARRIOR_BOUNDING_STRIDE                   = 202164,
-    SPELL_WARRIOR_BOUNDING_STRIDE_AURA              = 202163,
-    SPELL_WARRIOR_BRUTAL_FINISH_BUFF                = 446918,
-    SPELL_WARRIOR_BRUTAL_FINISH_TALENT              = 446085,
-    SPELL_WARRIOR_CHARGE_DROP_FIRE_PERIODIC         = 126661,
-    SPELL_WARRIOR_CHARGE_EFFECT                     = 198337,
-    SPELL_WARRIOR_CHARGE_ROOT_EFFECT                = 105771,
-    SPELL_WARRIOR_COLD_STEEL_HOT_BLOOD_TALENT       = 383959,
-    SPELL_WARRIOR_COLOSSUS_SMASH                    = 167105,
-    SPELL_WARRIOR_COLOSSUS_SMASH_AURA               = 208086,
-    SPELL_WARRIOR_CRASHING_THUNDER                  = 436707,
-    SPELL_WARRIOR_CRITICAL_THINKING_ENERGIZE        = 392776,
-    SPELL_WARRIOR_DEFT_EXPERIENCE                   = 383295,
-    SPELL_WARRIOR_ENRAGE                            = 184362,
-    SPELL_WARRIOR_EXECUTE                           = 20647,
-    SPELL_WARRIOR_FRENZIED_ENRAGE                   = 383848,
-    SPELL_WARRIOR_FRESH_MEAT_DEBUFF                 = 316044,
-    SPELL_WARRIOR_FRESH_MEAT_TALENT                 = 215568,
-    SPELL_WARRIOR_FROTHING_BERSERKER_ENERGIZE       = 392793,
-    SPELL_WARRIOR_FUELED_BY_VIOLENCE_HEAL           = 383104,
-    SPELL_WARRIOR_GLYPH_OF_THE_BLAZING_TRAIL        = 123779,
-    SPELL_WARRIOR_GUSHING_WOUND                     = 385042,
-    SPELL_WARRIOR_IGNORE_PAIN                       = 190456,
-    SPELL_WARRIOR_IMPENDING_VICTORY                 = 202168,
-    SPELL_WARRIOR_IMPENDING_VICTORY_HEAL            = 202166,
-    SPELL_WARRIOR_IMPROVED_EXECUTE_ARMS             = 316405,
-    SPELL_WARRIOR_IMPROVED_RAGING_BLOW              = 383854,
-    SPELL_WARRIOR_IMPROVED_WHIRLWIND                = 12950,
-    SPELL_WARRIOR_INTERVENE_AURA                    = 147833,
-    SPELL_WARRIOR_INTERVENE_CHARGE                  = 316531,
-    SPELL_WARRIOR_INTIMIDATING_SHOUT_MENACE_AOE     = 316595,
-    SPELL_WARRIOR_INVIGORATING_FURY                 = 385174,
-    SPELL_WARRIOR_INVIGORATING_FURY_TALENT          = 383468,
-    SPELL_WARRIOR_IN_FOR_THE_KILL                   = 248621,
-    SPELL_WARRIOR_IN_FOR_THE_KILL_HASTE             = 248622,
-    SPELL_WARRIOR_KILL_OR_BE_KILLED_COOLDOWN        = 1265598,
-    SPELL_WARRIOR_KILL_OR_BE_KILLED_FULFILLED       = 1265645,
-    SPELL_WARRIOR_KILL_OR_BE_KILLED_INSTAKILL       = 1265646,
-    SPELL_WARRIOR_KILL_OR_BE_KILLED_PROC            = 1265600,
-    SPELL_WARRIOR_KILL_OR_BE_KILLED_TARGET          = 1265641,
-    SPELL_WARRIOR_MEAT_CLEAVER_TALENT               = 280392,
-    SPELL_WARRIOR_MORTAL_WOUNDS                     = 115804,
-    SPELL_WARRIOR_OVERPOWER                         = 7384,
-    SPELL_WARRIOR_OVERPOWERING_FINISH               = 400205,
-    SPELL_WARRIOR_POWERFUL_ENRAGE                   = 440277,
-    SPELL_WARRIOR_RAMPAGING_RUIN                    = 1265357,
-    SPELL_WARRIOR_RALLYING_CRY                      = 97463,
-    SPELL_WARRIOR_RAVAGER                           = 228920,
-    SPELL_WARRIOR_RECKLESSNESS                      = 1719,
-    SPELL_WARRIOR_REND                              = 772,
-    SPELL_WARRIOR_REND_AURA                         = 388539,
-    SPELL_WARRIOR_RUMBLING_EARTH                    = 275339,
-    SPELL_WARRIOR_SHIELD_BLOCK_AURA                 = 132404,
-    SPELL_WARRIOR_SHIELD_CHARGE_EFFECT              = 385953,
-    SPELL_WARRIOR_SHIELD_SLAM                       = 23922,
-    SPELL_WARRIOR_SHIELD_SLAM_MARKER                = 224324,
-    SPELL_WARRIOR_SHIELD_WALL                       = 871,
-    SPELL_WARRIOR_SHOCKWAVE_STUN                    = 132168,
-    SPELL_WARRIOR_SLAUGHTERING_STRIKES              = 388004,
-    SPELL_WARRIOR_SLAUGHTERING_STRIKES_BUFF         = 393931,
-    SPELL_WARRIOR_STOICISM                          = 70845,
-    SPELL_WARRIOR_STORM_BOLTS                       = 436162,
-    SPELL_WARRIOR_STORM_BOLT_STUN                   = 132169,
-    SPELL_WARRIOR_SUDDEN_DEATH                      = 29725,
-    SPELL_WARRIOR_SUDDEN_DEATH_BUFF                 = 52437,
-    SPELL_WARRIOR_SURGE_OF_ADRENALINE_TALENT        = 1265359,
-    SPELL_WARRIOR_SURGE_OF_ADRENALINE_PROC          = 1265560,
-    SPELL_WARRIOR_SWEEPING_STRIKES_EXTRA_ATTACK_1   = 12723,
-    SPELL_WARRIOR_SWEEPING_STRIKES_EXTRA_ATTACK_2   = 26654,
-    SPELL_WARRIOR_TACTICIAN_ACTION_BUTTON_GLOW      = 199854,
-    SPELL_WARRIOR_TAUNT                             = 355,
-    SPELL_WARRIOR_THUNDER_BLAST                     = 435615,
-    SPELL_WARRIOR_THUNDER_CLAP_SLOW                 = 435203,
-    SPELL_WARRIOR_TRAUMA_EFFECT                     = 215537,
-    SPELL_WARRIOR_VICIOUS_CONTEMPT                  = 383885,
-    SPELL_WARRIOR_VICTORIOUS                        = 32216,
-    SPELL_WARRIOR_VICTORY_RUSH_HEAL                 = 118779,
-    SPELL_WARRIOR_WARBREAKER                        = 262161,
-    SPELL_WARRIOR_WARRIORS_WRATH                    = 21887,
-    SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA             = 85739,
-    SPELL_WARRIOR_WHIRLWIND_ENERGIZE                = 280715,
-    SPELL_WARRIOR_WRATH_AND_FURY                    = 392936,
+    SPELL_WARRIOR_ALWAYS_ANGRY                            = 280270,
+    SPELL_WARRIOR_ARTERIAL_BLEED                          = 440995,
+    SPELL_WARRIOR_AVATAR                                  = 107574,
+    SPELL_WARRIOR_AVATAR_OF_THE_STORM                     = 437134,
+    SPELL_WARRIOR_BATTLEFIELD_COMMANDER                   = 424742,
+    SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_BUFF             = 386397,
+    SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_COOLDOWN         = 456447,
+    SPELL_WARRIOR_BATTLE_STANCE                           = 386164,
+    SPELL_WARRIOR_BERSERK                                 = 1269349,
+    SPELL_WARRIOR_BERSERKER_STANCE                        = 386196,
+    SPELL_WARRIOR_BLADESTORM                              = 227847,
+    SPELL_WARRIOR_BLADESTORM_PERIODIC_WHIRLWIND           = 50622,
+    SPELL_WARRIOR_BLADESTORM_SLAYER                       = 446035,
+    SPELL_WARRIOR_BLOODBATH                               = 335096,
+    SPELL_WARRIOR_BLOODBATH_BLEED                         = 113344,
+    SPELL_WARRIOR_BLOODLETTING                            = 383154,
+    SPELL_WARRIOR_BLOODSURGE_ENERGIZE                     = 384362,
+    SPELL_WARRIOR_BLOODTHIRST                             = 23881,
+    SPELL_WARRIOR_BLOODTHIRST_HEAL                        = 117313,
+    SPELL_WARRIOR_BLOOD_AND_THUNDER                       = 384277,
+    SPELL_WARRIOR_BONESHAKER                              = 429639,
+    SPELL_WARRIOR_BONESHAKER_SLOW                         = 458480,
+    SPELL_WARRIOR_BOUNDING_STRIDE                         = 202164,
+    SPELL_WARRIOR_BOUNDING_STRIDE_AURA                    = 202163,
+    SPELL_WARRIOR_BROAD_STROKES                           = 1261049,
+    SPELL_WARRIOR_BRUTAL_FINISH_BUFF                      = 446918,
+    SPELL_WARRIOR_BRUTAL_FINISH_TALENT                    = 446085,
+    SPELL_WARRIOR_BRUTE_FORCE                             = 1261046,
+    SPELL_WARRIOR_BURST_OF_POWER_BUFF                     = 437121,
+    SPELL_WARRIOR_CAPACITANCE                             = 1270724,
+    SPELL_WARRIOR_CARVING_BLADES                          = 1300463,
+    SPELL_WARRIOR_CELERITOUS_CONCLUSION                   = 1270710,
+    SPELL_WARRIOR_CELERITOUS_CONCLUSION_CRIT              = 1270846,
+    SPELL_WARRIOR_CELERITOUS_CONCLUSION_HASTE             = 1270843,
+    SPELL_WARRIOR_CHAMPIONS_LEAP_JUMP                     = 1271982,
+    SPELL_WARRIOR_CHAMPIONS_SPEAR_AREATRIGGER             = 376081,
+    SPELL_WARRIOR_CHAMPIONS_SPEAR_CHAIN_VISUAL            = 376085,
+    SPELL_WARRIOR_CHAMPIONS_SPEAR_DAMAGE                  = 376080,
+    SPELL_WARRIOR_CHAMPIONS_SPEAR_PULL                    = 376084,
+    SPELL_WARRIOR_CHARGE                                  = 100,
+    SPELL_WARRIOR_CHARGE_DROP_FIRE_PERIODIC               = 126661,
+    SPELL_WARRIOR_CHARGE_EFFECT                           = 198337,
+    SPELL_WARRIOR_CHARGE_ROOT_EFFECT                      = 105771,
+    SPELL_WARRIOR_CLEAVE                                  = 845,
+    SPELL_WARRIOR_COLD_STEEL_HOT_BLOOD_TALENT             = 383959,
+    SPELL_WARRIOR_COLLATERAL_DAMAGE                       = 334779,
+    SPELL_WARRIOR_COLLATERAL_DAMAGE_BUFF                  = 334783,
+    SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF                     = 440989,
+    SPELL_WARRIOR_COLOSSUS_SMASH                          = 167105,
+    SPELL_WARRIOR_COLOSSUS_SMASH_AURA                     = 208086,
+    SPELL_WARRIOR_CRASHING_THUNDER                        = 436707,
+    SPELL_WARRIOR_CRITICAL_THINKING_ENERGIZE              = 392776,
+    SPELL_WARRIOR_CRUSHING_COMBO_BUFF                     = 1261189,
+    SPELL_WARRIOR_CULLING_CYCLONE                         = 444778,
+    SPELL_WARRIOR_DEATH_DRIVE                             = 444770,
+    SPELL_WARRIOR_DEATH_DRIVE_HEAL                        = 445630,
+    SPELL_WARRIOR_DECIMATOR                               = 1270704,
+    SPELL_WARRIOR_DEEP_WOUNDS                             = 262115,
+    SPELL_WARRIOR_DEFT_EXPERIENCE                         = 383295,
+    SPELL_WARRIOR_DEMOLISH_FINAL                          = 440888,
+    SPELL_WARRIOR_DEMOLISH_FIRST                          = 440884,
+    SPELL_WARRIOR_DEMOLISH_SECOND                         = 440886,
+    SPELL_WARRIOR_DEMORALIZING_SHOUT                      = 1160,
+    SPELL_WARRIOR_DEVASTATING_FOCUS                       = 1264330,
+    SPELL_WARRIOR_DEVASTATING_FOCUS_DEBUFF                = 1277983,
+    SPELL_WARRIOR_DEVASTATOR                              = 236279,
+    SPELL_WARRIOR_DOMINANCE_OF_THE_COLOSSUS               = 429636,
+    SPELL_WARRIOR_DREADNAUGHT                             = 262150,
+    SPELL_WARRIOR_DREADNAUGHT_DAMAGE                      = 315961,
+    SPELL_WARRIOR_EARTHQUAKER                             = 440992,
+    SPELL_WARRIOR_EARTHQUAKER_KNOCK_UP                    = 441668,
+    SPELL_WARRIOR_ENRAGE                                  = 184362,
+    SPELL_WARRIOR_EXECUTE                                 = 20647,
+    SPELL_WARRIOR_EXECUTE_DAMAGE                          = 260798,
+    SPELL_WARRIOR_EXECUTIONER                             = 445584,
+    SPELL_WARRIOR_FATAL_MARK                              = 383704,
+    SPELL_WARRIOR_FATAL_MARK_DAMAGE                       = 383706,
+    SPELL_WARRIOR_FEARLESS                                = 1271925,
+    SPELL_WARRIOR_FERVOR_OF_BATTLE                        = 202316,
+    SPELL_WARRIOR_FIERCE_FOLLOWTHROUGH_BUFF               = 458689,
+    SPELL_WARRIOR_FLASHING_SKIES                          = 437079,
+    SPELL_WARRIOR_FRENZIED_ENRAGE                         = 383848,
+    SPELL_WARRIOR_FRESH_MEAT_DEBUFF                       = 316044,
+    SPELL_WARRIOR_FRESH_MEAT_TALENT                       = 215568,
+    SPELL_WARRIOR_FROTHING_BERSERKER_ENERGIZE             = 392793,
+    SPELL_WARRIOR_FUELED_BY_VIOLENCE_HEAL                 = 383104,
+    SPELL_WARRIOR_GLYPH_OF_THE_BLAZING_TRAIL              = 123779,
+    SPELL_WARRIOR_GROUND_CURRENT                          = 436148,
+    SPELL_WARRIOR_GROUND_CURRENT_DAMAGE                   = 460670,
+    SPELL_WARRIOR_GUSHING_WOUND                           = 385042,
+    SPELL_WARRIOR_HACK_AND_SLASH_BUFF                     = 383873,
+    SPELL_WARRIOR_HEAVY_HANDED                            = 1235088,
+    SPELL_WARRIOR_HEAVY_REPERCUSSIONS                     = 203177,
+    SPELL_WARRIOR_HEROIC_LEAP                             = 6544,
+    SPELL_WARRIOR_HEROIC_MIGHT                            = 1292058,
+    SPELL_WARRIOR_HEROIC_MIGHT_TALENT                     = 1269307,
+    SPELL_WARRIOR_HEROIC_STRIKE                           = 1269383,
+    SPELL_WARRIOR_IGNORE_PAIN                             = 190456,
+    SPELL_WARRIOR_IMMINENT_DEMISE                         = 444769,
+    SPELL_WARRIOR_IMMINENT_DEMISE_BUFF                    = 445606,
+    SPELL_WARRIOR_IMPENDING_VICTORY                       = 202168,
+    SPELL_WARRIOR_IMPENDING_VICTORY_HEAL                  = 202166,
+    SPELL_WARRIOR_IMPENETRABLE_WALL                       = 384072,
+    SPELL_WARRIOR_IMPROVED_EXECUTE_ARMS                   = 316405,
+    SPELL_WARRIOR_IMPROVED_RAGING_BLOW                    = 383854,
+    SPELL_WARRIOR_IMPROVED_WHIRLWIND                      = 12950,
+    SPELL_WARRIOR_INDOMITABLE_HEAL                        = 316643,
+    SPELL_WARRIOR_INTERVENE_AURA                          = 147833,
+    SPELL_WARRIOR_INTERVENE_CHARGE                        = 316531,
+    SPELL_WARRIOR_INTIMIDATING_SHOUT_MENACE_AOE           = 316595,
+    SPELL_WARRIOR_INTO_THE_FRAY_BUFF                      = 202602,
+    SPELL_WARRIOR_INVIGORATING_FURY                       = 385174,
+    SPELL_WARRIOR_INVIGORATING_FURY_TALENT                = 383468,
+    SPELL_WARRIOR_IN_FOR_THE_KILL                         = 248621,
+    SPELL_WARRIOR_IN_FOR_THE_KILL_HASTE                   = 248622,
+    SPELL_WARRIOR_JAVELINEER                              = 1271948,
+    SPELL_WARRIOR_JAVELINEER_COOLDOWN                     = 1277108,
+    SPELL_WARRIOR_JAVELINEER_SILENCE                      = 1277104,
+    SPELL_WARRIOR_JUST_WARMING_UP                         = 1261048,
+    SPELL_WARRIOR_KILL_OR_BE_KILLED_COOLDOWN              = 1265598,
+    SPELL_WARRIOR_KILL_OR_BE_KILLED_FULFILLED             = 1265645,
+    SPELL_WARRIOR_KILL_OR_BE_KILLED_INSTAKILL             = 1265646,
+    SPELL_WARRIOR_KILL_OR_BE_KILLED_PROC                  = 1265600,
+    SPELL_WARRIOR_KILL_OR_BE_KILLED_TARGET                = 1265641,
+    SPELL_WARRIOR_LIGHTNING_STRIKE                        = 435791,
+    SPELL_WARRIOR_LIGHTNING_STRIKES                       = 434969,
+    SPELL_WARRIOR_MASS_EXECUTION                          = 1273075,
+    SPELL_WARRIOR_MASTER_OF_WARFARE_DAMAGE_TALENT         = 1269306,
+    SPELL_WARRIOR_MASTER_OF_WARFARE_PROC                  = 1269391,
+    SPELL_WARRIOR_MEAT_CLEAVER_TALENT                     = 280392,
+    SPELL_WARRIOR_MORTAL_STRIKE                           = 12294,
+    SPELL_WARRIOR_MORTAL_WOUNDS                           = 115804,
+    SPELL_WARRIOR_ONE_AGAINST_MANY                        = 429637,
+    SPELL_WARRIOR_OPPORTUNIST                             = 444774,
+    SPELL_WARRIOR_OPPORTUNIST_BUFF                        = 456120,
+    SPELL_WARRIOR_OVERPOWER                               = 7384,
+    SPELL_WARRIOR_OVERPOWERING_FINISH                     = 400205,
+    SPELL_WARRIOR_OVERWHELMED                             = 445836,
+    SPELL_WARRIOR_OVERWHELMING_BLADES                     = 444772,
+    SPELL_WARRIOR_PHALANX_BUFF                            = 1278009,
+    SPELL_WARRIOR_PHALANX_DAMAGE_REDUCTION                = 1292071,
+    SPELL_WARRIOR_PHALANX_TALENT_3                        = 1269313,
+    SPELL_WARRIOR_PHALANX_WAVE                            = 1270116,
+    SPELL_WARRIOR_POWERFUL_ENRAGE                         = 440277,
+    SPELL_WARRIOR_RALLYING_CRY                            = 97463,
+    SPELL_WARRIOR_RAMPAGE_FIRST_HIT                       = 184707,
+    SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT = 1269309,
+    SPELL_WARRIOR_RAMPAGING_BERSERKER_STACKS_TALENT       = 1269310,
+    SPELL_WARRIOR_RAMPAGING_RUIN                          = 1265357,
+    SPELL_WARRIOR_RAVAGED                                 = 1299405,
+    SPELL_WARRIOR_RAVAGER                                 = 228920,
+    SPELL_WARRIOR_RAVAGER_DAMAGE                          = 156287,
+    SPELL_WARRIOR_RAVAGER_ENERGIZE                        = 334934,
+    SPELL_WARRIOR_REAP_THE_STORM                          = 444775,
+    SPELL_WARRIOR_REAP_THE_STORM_DAMAGE                   = 446005,
+    SPELL_WARRIOR_RECKLESSNESS                            = 1719,
+    SPELL_WARRIOR_RECKLESS_ABANDON                        = 396749,
+    SPELL_WARRIOR_RELENTLESS_PURSUIT                      = 444776,
+    SPELL_WARRIOR_RELENTLESS_PURSUIT_COOLDOWN             = 458386,
+    SPELL_WARRIOR_RELENTLESS_PURSUIT_FREEDOM              = 446040,
+    SPELL_WARRIOR_RELENTLESS_PURSUIT_SPEED                = 446044,
+    SPELL_WARRIOR_REND                                    = 772,
+    SPELL_WARRIOR_REND_AURA                               = 388539,
+    SPELL_WARRIOR_REVENGE                                 = 6572,
+    SPELL_WARRIOR_RUMBLING_EARTH                          = 275339,
+    SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH                  = 458245,
+    SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER               = 202147,
+    SPELL_WARRIOR_SEEING_RED                              = 386486,
+    SPELL_WARRIOR_SHIELD_BLOCK_AURA                       = 132404,
+    SPELL_WARRIOR_SHIELD_CHARGE_EFFECT                    = 385953,
+    SPELL_WARRIOR_SHIELD_SLAM                             = 23922,
+    SPELL_WARRIOR_SHIELD_SLAM_MARKER                      = 224324,
+    SPELL_WARRIOR_SHIELD_WALL                             = 871,
+    SPELL_WARRIOR_SHOCKWAVE_STUN                          = 132168,
+    SPELL_WARRIOR_SHOW_NO_MERCY                           = 444771,
+    SPELL_WARRIOR_SLAM                                    = 1464,
+    SPELL_WARRIOR_SLAUGHTERING_STRIKES                    = 388004,
+    SPELL_WARRIOR_SLAUGHTERING_STRIKES_BUFF               = 393931,
+    SPELL_WARRIOR_SLAYERS_STRIKE                          = 445579,
+    SPELL_WARRIOR_STANCE_MASTERY                          = 1280961,
+    SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS                  = 434970,
+    SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_BUFF             = 437152,
+    SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_HEAL             = 456303,
+    SPELL_WARRIOR_STOICISM                                = 70845,
+    SPELL_WARRIOR_STORM_BOLTS                             = 436162,
+    SPELL_WARRIOR_STORM_BOLT_STUN                         = 132169,
+    SPELL_WARRIOR_STORM_OF_BLOOD                          = 1299025,
+    SPELL_WARRIOR_STORM_SHIELD                            = 438597,
+    SPELL_WARRIOR_STORM_SHIELD_ABSORB                     = 438598,
+    SPELL_WARRIOR_STORM_SURGE                             = 275336,
+    SPELL_WARRIOR_SUDDEN_DEATH                            = 29725,
+    SPELL_WARRIOR_SUDDEN_DEATH_BUFF                       = 52437,
+    SPELL_WARRIOR_SUDDEN_DEATH_BUFF_FURY                  = 280776,
+    SPELL_WARRIOR_SURGE_OF_ADRENALINE_PROC                = 1265560,
+    SPELL_WARRIOR_SURGE_OF_ADRENALINE_TALENT              = 1265359,
+    SPELL_WARRIOR_SWEEPING_STRIKES                        = 260708,
+    SPELL_WARRIOR_SWEEPING_STRIKES_EXTRA_ATTACK_1         = 12723,
+    SPELL_WARRIOR_SWEEPING_STRIKES_EXTRA_ATTACK_2         = 26654,
+    SPELL_WARRIOR_TACTICAL_EDGE                           = 1261051,
+    SPELL_WARRIOR_TACTICIAN_ACTION_BUTTON_GLOW            = 199854,
+    SPELL_WARRIOR_TAUNT                                   = 355,
+    SPELL_WARRIOR_THUNDERLORD                             = 385840,
+    SPELL_WARRIOR_THUNDER_BLAST                           = 435615,
+    SPELL_WARRIOR_THUNDER_BLAST_DAMAGE                    = 435222,
+    SPELL_WARRIOR_THUNDER_CLAP                            = 6343,
+    SPELL_WARRIOR_THUNDER_CLAP_SLOW                       = 435203,
+    SPELL_WARRIOR_TIDE_OF_BATTLE                          = 429641,
+    SPELL_WARRIOR_TOUGH_AS_NAILS_DAMAGE                   = 385890,
+    SPELL_WARRIOR_TRAUMA_EFFECT                           = 215537,
+    SPELL_WARRIOR_UNHINGED                                = 386628,
+    SPELL_WARRIOR_UNRELENTING_ONSLAUGHT                   = 444780,
+    SPELL_WARRIOR_VICIOUS_AGILITY                         = 444777,
+    SPELL_WARRIOR_VICIOUS_CONTEMPT                        = 383885,
+    SPELL_WARRIOR_VICTORIOUS                              = 32216,
+    SPELL_WARRIOR_VICTORY_RUSH_HEAL                       = 118779,
+    SPELL_WARRIOR_VIOLENT_EUPHORIA                        = 1270717,
+    SPELL_WARRIOR_VIOLENT_EUPHORIA_BUFF                   = 1270731,
+    SPELL_WARRIOR_VIOLENT_OUTBURST_BUFF                   = 386478,
+    SPELL_WARRIOR_WARBREAKER                              = 262161,
+    SPELL_WARRIOR_WARRIORS_WRATH                          = 21887,
+    SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA                   = 85739,
+    SPELL_WARRIOR_WHIRLWIND_ENERGIZE                      = 280715,
+    SPELL_WARRIOR_WRATH_AND_FURY                          = 392936,
+    SPELL_WARRIOR_WRECKED                                 = 447513,
 };
 
 enum WarriorMisc
 {
-    SPELL_VISUAL_BLAZING_CHARGE = 26423
+    SPELL_VISUAL_BLAZING_CHARGE = 26423,
+    SPELL_VISUAL_RAVAGER        = 36990
 };
 
 enum WarriorSpellLabels
 {
     SPELL_LABEL_THUNDER_BLAST   = 3159
 };
+
+static CastSpellExtraArgs MakeTriggeredArgs(Spell const* triggeringSpell)
+{
+    return CastSpellExtraArgsInit{
+        .TriggerFlags = TRIGGERED_FULL_MASK & ~TRIGGERED_CAST_DIRECTLY,
+        .TriggeringSpell = triggeringSpell
+    };
+}
+
+static void CastTriggered(Unit* caster, Unit* target, uint32 spellId, Spell const* triggeringSpell = nullptr)
+{
+    caster->CastSpell(target, spellId, MakeTriggeredArgs(triggeringSpell));
+}
+
+// spells with only cone or area targets do not keep their selected target
+static Unit* GetPrimaryTarget(Unit const* caster)
+{
+    if (Unit* victim = caster->GetVictim())
+        return victim;
+
+    Unit* selected = ObjectAccessor::GetUnit(*caster, caster->GetTarget());
+    return selected && caster->IsValidAttackTarget(selected) ? selected : nullptr;
+}
+
+static void RavagerStrike(Unit* caster, Position const& position)
+{
+    caster->CastSpell(position, SPELL_WARRIOR_RAVAGER_DAMAGE, MakeTriggeredArgs(nullptr));
+    caster->SendPlaySpellVisual(position, SPELL_VISUAL_RAVAGER, 0, 0, 0.0f, true);
+}
+
+static void CastReapTheStorm(Unit* caster, Spell const* triggeringSpell)
+{
+    // 444775 has an internal cooldown
+    if (caster->GetSpellHistory()->HasCooldown(SPELL_WARRIOR_REAP_THE_STORM_DAMAGE))
+        return;
+
+    CastTriggered(caster, caster, SPELL_WARRIOR_REAP_THE_STORM_DAMAGE, triggeringSpell);
+    caster->GetSpellHistory()->AddCooldown(SPELL_WARRIOR_REAP_THE_STORM_DAMAGE, 0, 500ms);
+}
 
 static void ApplyWhirlwindCleaveAura(Player* caster, Difficulty difficulty, Spell const* triggeringSpell)
 {
@@ -149,6 +331,41 @@ static void ApplyWhirlwindCleaveAura(Player* caster, Difficulty difficulty, Spel
         .SpellValueOverrides = { { SPELLVALUE_AURA_STACK, stackAmount } }
     });
 }
+
+// 376081 - Champion's Spear
+struct at_warr_champions_spear : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnCreate(Spell const* /*creatingSpell*/) override
+    {
+        _scheduler.Schedule(1s, [this](TaskContext task)
+        {
+            if (Unit* caster = at->GetCaster())
+            {
+                for (ObjectGuid const& guid : at->GetInsideUnits())
+                {
+                    Unit* unit = ObjectAccessor::GetUnit(*at, guid);
+                    if (!unit || !unit->HasAura(SPELL_WARRIOR_CHAMPIONS_SPEAR_DAMAGE, caster->GetGUID()))
+                        continue;
+
+                    unit->CastSpell(at->GetPosition(), SPELL_WARRIOR_CHAMPIONS_SPEAR_PULL, MakeTriggeredArgs(nullptr));
+                    unit->CastSpell(at->GetPosition(), SPELL_WARRIOR_CHAMPIONS_SPEAR_CHAIN_VISUAL, MakeTriggeredArgs(nullptr));
+                }
+            }
+
+            task.Repeat(1s);
+        });
+    }
+
+    void OnUpdate(uint32 diff) override
+    {
+        _scheduler.Update(diff);
+    }
+
+private:
+    TaskScheduler _scheduler;
+};
 
 // 152278 - Anger Management
 class spell_warr_anger_management_proc : public AuraScript
@@ -199,9 +416,6 @@ class spell_warr_anger_management_proc : public AuraScript
         return ValidateSpellInfo(
         {
             SPELL_WARRIOR_COLOSSUS_SMASH,
-            SPELL_WARRIOR_BLADESTORM,
-            SPELL_WARRIOR_RAVAGER,
-            SPELL_WARRIOR_WARBREAKER,
             SPELL_WARRIOR_RECKLESSNESS,
             SPELL_WARRIOR_AVATAR,
             SPELL_WARRIOR_SHIELD_WALL
@@ -245,9 +459,40 @@ class spell_warr_anger_management_proc : public AuraScript
     }
 
     static constexpr FloatMilliseconds CooldownReduction = 1s;
-    static constexpr std::array<int32, 4> ArmsSpellIds = { SPELL_WARRIOR_COLOSSUS_SMASH, SPELL_WARRIOR_WARBREAKER, SPELL_WARRIOR_BLADESTORM, SPELL_WARRIOR_RAVAGER };
-    static constexpr std::array<int32, 3> FurySpellIds = { SPELL_WARRIOR_RECKLESSNESS, SPELL_WARRIOR_BLADESTORM, SPELL_WARRIOR_RAVAGER };
+    static constexpr std::array<int32, 2> ArmsSpellIds = { SPELL_WARRIOR_AVATAR, SPELL_WARRIOR_COLOSSUS_SMASH };
+    static constexpr std::array<int32, 2> FurySpellIds = { SPELL_WARRIOR_AVATAR, SPELL_WARRIOR_RECKLESSNESS };
     static constexpr std::array<int32, 2> ProtectionSpellIds = { SPELL_WARRIOR_AVATAR, SPELL_WARRIOR_SHIELD_WALL };
+};
+
+// 384124 - Armored to the Teeth
+class spell_warr_armored_to_the_teeth : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    void CalculateStrength(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        Player const* owner = GetUnitOwner()->ToPlayer();
+        if (!owner)
+            return;
+
+        SpellEffIndex const pctIndex = owner->GetPrimarySpecialization() == ChrSpecialization::WarriorProtection ? EFFECT_2 : EFFECT_1;
+        amount = CalculatePct(SpellEffectValue(owner->GetArmor()), GetEffectInfo(pctIndex).CalcValue());
+    }
+
+    void HandlePeriodic(AuraEffect const* /*aurEff*/) const
+    {
+        if (AuraEffect* strength = GetEffect(EFFECT_0))
+            strength->RecalculateAmount();
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_armored_to_the_teeth::CalculateStrength, EFFECT_0, SPELL_AURA_MOD_STAT);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_armored_to_the_teeth::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
 };
 
 // 392536 - Ashen Juggernaut
@@ -276,6 +521,270 @@ class spell_warr_avatar : public SpellScript
     void Register() override
     {
         OnEffectHitTarget += SpellEffectFn(spell_warr_avatar::HandleRemoveImpairingAuras, EFFECT_5, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
+
+// 437134 - Avatar of the Storm (attached to 107574 - Avatar)
+class spell_warr_avatar_of_the_storm : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_THUNDER_BLAST, SPELL_WARRIOR_THUNDER_CLAP, SPELL_WARRIOR_THUNDER_BLAST_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_0);
+    }
+
+    void HandleThunderBlast() const
+    {
+        // not when Avatar was granted by a Lightning Strike
+        if (GetSpell()->IsTriggered())
+            return;
+
+        Unit* caster = GetCaster();
+        if (AuraEffect const* charges = caster->GetAuraEffect(SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_0))
+            caster->CastSpell(caster, SPELL_WARRIOR_THUNDER_BLAST, MakeTriggeredArgs(GetSpell())
+                .AddSpellMod(SPELLVALUE_AURA_STACK, charges->GetAmountAsInt()));
+
+        caster->GetSpellHistory()->ResetCooldown(SPELL_WARRIOR_THUNDER_CLAP, true);
+        caster->GetSpellHistory()->ResetCooldown(SPELL_WARRIOR_THUNDER_BLAST_DAMAGE, true);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_avatar_of_the_storm::HandleThunderBlast);
+    }
+};
+
+// 386394 - Battle-Scarred Veteran
+class spell_warr_battle_scarred_veteran : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_BUFF, SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_COOLDOWN });
+    }
+
+    static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = -1; // never used up
+    }
+
+    void HandleAbsorb(AuraEffect const* aurEff, DamageInfo const& dmgInfo, uint32& absorbAmount) const
+    {
+        absorbAmount = 0;
+
+        Unit* target = GetTarget();
+        if (target->HasAura(SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_COOLDOWN)
+            || !target->HealthBelowPctDamaged(GetEffectInfo(EFFECT_0).CalcValue(), dmgInfo.GetDamage())
+            || dmgInfo.GetDamage() >= target->GetHealth())
+            return;
+
+        target->CastSpell(target, SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_BUFF, aurEff);
+        target->CastSpell(target, SPELL_WARRIOR_BATTLE_SCARRED_VETERAN_COOLDOWN, aurEff);
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_battle_scarred_veteran::CalculateAbsorb, EFFECT_1, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectAbsorb += AuraEffectAbsorbFn(spell_warr_battle_scarred_veteran::HandleAbsorb, EFFECT_1);
+    }
+};
+
+// 424742 - Battlefield Commander (attached to 6673 - Battle Shout)
+class spell_warr_battle_shout : public AuraScript
+{
+    void CalculateAttackPower(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        // only the warrior who casts it gets more attack power
+        Unit const* caster = GetCaster();
+        if (!caster || caster != GetUnitOwner())
+            return;
+
+        if (AuraEffect const* battlefieldCommander = caster->GetAuraEffect(SPELL_WARRIOR_BATTLEFIELD_COMMANDER, EFFECT_5))
+            amount += battlefieldCommander->GetAmount();
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_battle_shout::CalculateAttackPower, EFFECT_0, SPELL_AURA_MOD_ATTACK_POWER_PCT);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_battle_shout::CalculateAttackPower, EFFECT_1, SPELL_AURA_MOD_RANGED_ATTACK_POWER_PCT);
+    }
+};
+
+// 1280961 - Stance Mastery (attached to 386164 - Battle Stance)
+class spell_warr_battle_stance : public AuraScript
+{
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_WARRIOR_STANCE_MASTERY))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_battle_stance::CalculateAmount, EFFECT_3, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
+// 386630 - Battlelord
+class spell_warr_battlelord : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_MORTAL_STRIKE });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*eventInfo*/) const
+    {
+        GetTarget()->GetSpellHistory()->ResetCooldown(SPELL_WARRIOR_MORTAL_STRIKE, true);
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_battlelord::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
+// 1280961 - Stance Mastery (attached to 386196 - Berserker Stance)
+class spell_warr_berserker_stance : public AuraScript
+{
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_WARRIOR_STANCE_MASTERY))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_berserker_stance::CalculateAmount, EFFECT_5, SPELL_AURA_ANY);
+    }
+};
+
+// 227847, 446035 - Bladestorm
+class spell_warr_bladestorm : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_UNHINGED, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_IMMINENT_DEMISE_BUFF, SPELL_WARRIOR_VIOLENT_EUPHORIA, SPELL_WARRIOR_VIOLENT_EUPHORIA_BUFF,
+                SPELL_WARRIOR_MORTAL_STRIKE, SPELL_WARRIOR_BLOODTHIRST, SPELL_WARRIOR_BLOODBATH, SPELL_WARRIOR_RECKLESSNESS, SPELL_WARRIOR_RECKLESS_ABANDON });
+    }
+
+    void CalculatePeriod(AuraEffect const* /*aurEff*/, bool& /*isPeriodic*/, int32& period) const
+    {
+        // Imminent Demise adds strikes without changing the duration
+        Unit const* caster = GetUnitOwner();
+        Aura const* imminentDemise = caster->GetAura(SPELL_WARRIOR_IMMINENT_DEMISE_BUFF);
+        if (!imminentDemise || period <= 0 || GetMaxDuration() <= 0)
+            return;
+
+        float strikes = float(GetMaxDuration()) / period;
+        if (GetSpellInfo()->HasAttribute(SPELL_ATTR8_MELEE_HASTE_AFFECTS_PERIODIC))
+            strikes /= std::max<float>(caster->m_unitData->ModHaste, 0.1f);
+
+        period = int32(period * strikes / (strikes + imminentDemise->GetStackAmount()));
+    }
+
+    void HandleUnhinged(AuraEffect const* aurEff) const
+    {
+        Unit* caster = GetTarget();
+        AuraEffect const* unhinged = caster->GetAuraEffect(SPELL_WARRIOR_UNHINGED, EFFECT_0);
+        if (!unhinged || unhinged->GetAmountAsInt() <= 0 || (aurEff->GetTickNumber() - 1) % unhinged->GetAmountAsInt() != 0)
+            return;
+
+        Unit* target = GetPrimaryTarget(caster);
+        if (!target || !target->IsAlive() || !caster->IsWithinMeleeRange(target))
+            target = caster->SelectNearbyTarget(nullptr, 8.0f);
+        if (!target)
+            return;
+
+        uint32 spellId = SPELL_WARRIOR_MORTAL_STRIKE;
+        if (Player const* player = caster->ToPlayer(); player && player->GetPrimarySpecialization() == ChrSpecialization::WarriorFury)
+            spellId = caster->HasAura(SPELL_WARRIOR_RECKLESSNESS) && caster->HasAura(SPELL_WARRIOR_RECKLESS_ABANDON) ? SPELL_WARRIOR_BLOODBATH : SPELL_WARRIOR_BLOODTHIRST;
+
+        // Bladestorm disables all abilities, that check is part of the caster aura state checks
+        CastSpellExtraArgs args = MakeTriggeredArgs(nullptr);
+        args.TriggerFlags |= TRIGGERED_IGNORE_CASTER_AURASTATE;
+        caster->CastSpell(target, spellId, args);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* caster = GetTarget();
+        caster->RemoveAurasDueToSpell(SPELL_WARRIOR_IMMINENT_DEMISE_BUFF);
+
+        if (caster->IsAlive() && caster->HasAura(SPELL_WARRIOR_VIOLENT_EUPHORIA))
+            CastTriggered(caster, caster, SPELL_WARRIOR_VIOLENT_EUPHORIA_BUFF);
+    }
+
+    void Register() override
+    {
+        DoEffectCalcPeriodic += AuraEffectCalcPeriodicFn(spell_warr_bladestorm::CalculatePeriod, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_bladestorm::HandleUnhinged, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_bladestorm::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 335096 - Bloodbath
+class spell_warr_bloodbath : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_BLOODBATH_BLEED });
+    }
+
+    void HandleBleed(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        if (target != GetExplTargetUnit())
+            return;
+
+        // a new Bloodbath extends the bleed instead of replacing it
+        if (Aura* bleed = target->GetAura(SPELL_WARRIOR_BLOODBATH_BLEED, caster->GetGUID()))
+        {
+            int32 const extension = bleed->GetSpellInfo()->GetMaxDuration();
+            bleed->SetMaxDuration(bleed->GetMaxDuration() + extension);
+            bleed->SetDuration(bleed->GetDuration() + extension);
+            return;
+        }
+
+        CastTriggered(caster, target, SPELL_WARRIOR_BLOODBATH_BLEED, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_bloodbath::HandleBleed, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 383154 - Bloodletting (attached to 12294 - Mortal Strike)
+class spell_warr_bloodletting : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_BLOODLETTING, EFFECT_2 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_REND_AURA });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_BLOODLETTING, EFFECT_2);
+    }
+
+    void HandleRend(SpellEffIndex /*effIndex*/) const
+    {
+        AuraEffect const* healthPct = GetCaster()->GetAuraEffect(SPELL_WARRIOR_BLOODLETTING, EFFECT_2);
+        if (healthPct && GetHitUnit()->HealthBelowPct(healthPct->GetAmount()))
+            CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_REND_AURA, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_bloodletting::HandleRend, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
     }
 };
 
@@ -403,6 +912,27 @@ class spell_warr_bloodthirst_enrage : public SpellScript
     }
 };
 
+// 429639 - Boneshaker (attached to 132168 - Shockwave)
+class spell_warr_boneshaker : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_BONESHAKER, SPELL_WARRIOR_BONESHAKER_SLOW });
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* caster = GetCaster();
+        if (caster && caster->HasAura(SPELL_WARRIOR_BONESHAKER) && GetTarget()->IsAlive())
+            CastTriggered(caster, GetTarget(), SPELL_WARRIOR_BONESHAKER_SLOW);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_boneshaker::HandleRemove, EFFECT_0, SPELL_AURA_MOD_STUN, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 // 446085 - Brutal Finish (attached to 446035 - Bladestorm)
 class spell_warr_brutal_finish : public AuraScript
 {
@@ -435,7 +965,7 @@ class spell_warr_brutal_vitality : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_WARRIOR_IGNORE_PAIN });
+        return ValidateSpellEffect({ { SPELL_WARRIOR_IGNORE_PAIN, EFFECT_3 } });
     }
 
     void HandleProc(AuraEffect* aurEff, ProcEventInfo& eventInfo)
@@ -448,9 +978,17 @@ class spell_warr_brutal_vitality : public AuraScript
         if (_damageAmount == 0)
             return;
 
-        if (AuraEffect* ignorePainAura = GetTarget()->GetAuraEffect(SPELL_WARRIOR_IGNORE_PAIN, EFFECT_0))
-            ignorePainAura->ChangeAmount(ignorePainAura->GetAmount() + _damageAmount);
+        Unit const* target = GetTarget();
 
+        // stored up for the next Ignore Pain while none is active
+        uint64 const ignorePainCap = target->CountPctFromMaxHealth(sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_IGNORE_PAIN, GetCastDifficulty())->GetEffect(EFFECT_3).CalcValue());
+        _damageAmount = std::min<uint64>(_damageAmount, CalculatePct(ignorePainCap, GetEffectInfo(EFFECT_1).CalcValue()));
+
+        AuraEffect* ignorePainAura = target->GetAuraEffect(SPELL_WARRIOR_IGNORE_PAIN, EFFECT_0);
+        if (!ignorePainAura)
+            return;
+
+        ignorePainAura->ChangeAmount(std::max<SpellEffectValue>(ignorePainAura->GetAmount(), std::min<SpellEffectValue>(ignorePainAura->GetAmount() + _damageAmount, ignorePainCap)));
         _damageAmount = 0;
     }
 
@@ -461,7 +999,129 @@ class spell_warr_brutal_vitality : public AuraScript
     }
 
 private:
-    uint32 _damageAmount = 0;
+    uint64 _damageAmount = 0;
+};
+
+// 437118 - Burst of Power
+class spell_warr_burst_of_power : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_BURST_OF_POWER_BUFF });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        return eventInfo.GetSpellInfo() && eventInfo.GetSpellInfo()->Id == SPELL_WARRIOR_LIGHTNING_STRIKE;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& /*eventInfo*/)
+    {
+        PreventDefaultAction();
+        GetTarget()->CastSpell(GetTarget(), SPELL_WARRIOR_BURST_OF_POWER_BUFF, CastSpellExtraArgs(aurEff)
+            .AddSpellMod(SPELLVALUE_AURA_STACK, aurEff->GetAmountAsInt()));
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_burst_of_power::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_warr_burst_of_power::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
+// 437121 - Burst of Power
+class spell_warr_burst_of_power_buff : public AuraScript
+{
+    static void HandleProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        if (SpellInfo const* spellInfo = eventInfo.GetSpellInfo())
+            eventInfo.GetActor()->GetSpellHistory()->ResetCooldown(spellInfo->Id, true);
+    }
+
+    void Register() override
+    {
+        OnProc += AuraProcFn(spell_warr_burst_of_power_buff::HandleProc);
+    }
+};
+
+// 1270724 - Capacitance (attached to 435222 - Thunder Blast)
+class spell_warr_capacitance : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_CAPACITANCE, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_AVATAR });
+    }
+
+    void ExtendAvatar() const
+    {
+        AuraEffect const* extension = GetCaster()->GetAuraEffect(SPELL_WARRIOR_CAPACITANCE, EFFECT_0);
+        Aura* avatar = GetCaster()->GetAura(SPELL_WARRIOR_AVATAR);
+        if (!extension || !avatar)
+            return;
+
+        int32 const duration = avatar->GetDuration() + extension->GetAmountAsInt();
+        avatar->SetMaxDuration(std::max(avatar->GetMaxDuration(), duration));
+        avatar->SetDuration(duration);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_capacitance::ExtendAvatar);
+    }
+};
+
+// 1300463 - Carving Blades (attached to 199667 - Whirlwind, 44949 - Whirlwind Off-Hand, 199852 - Whirlwind, 199851 - Whirlwind Off-Hand)
+class spell_warr_carving_blades : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_CARVING_BLADES, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_CARVING_BLADES, EFFECT_1);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_WARRIOR_CARVING_BLADES);
+        if (talent && GetUnitTargetCountForEffect(spellEffectInfo.EffectIndex) <= talent->GetEffect(EFFECT_1)->GetAmountAsInt())
+            AddPct(pctMod, talent->GetEffect(EFFECT_0)->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_carving_blades::CalculateDamage);
+    }
+};
+
+// 1271980 - Champion's Spear (leap to the spear)
+class spell_warr_champions_leap : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_CHAMPIONS_SPEAR_AREATRIGGER, SPELL_WARRIOR_CHAMPIONS_LEAP_JUMP });
+    }
+
+    SpellCastResult CheckSpear() const
+    {
+        return GetCaster()->GetAreaTrigger(SPELL_WARRIOR_CHAMPIONS_SPEAR_AREATRIGGER) ? SPELL_CAST_OK : SPELL_FAILED_CANT_DO_THAT_RIGHT_NOW;
+    }
+
+    void HandleLeap() const
+    {
+        Unit* caster = GetCaster();
+        if (AreaTrigger const* spear = caster->GetAreaTrigger(SPELL_WARRIOR_CHAMPIONS_SPEAR_AREATRIGGER))
+            caster->CastSpell(spear->GetPosition(), SPELL_WARRIOR_CHAMPIONS_LEAP_JUMP, MakeTriggeredArgs(GetSpell()));
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_warr_champions_leap::CheckSpear);
+        AfterCast += SpellCastFn(spell_warr_champions_leap::HandleLeap);
+    }
 };
 
 // 100 - Charge
@@ -550,6 +1210,64 @@ class spell_warr_charge_effect : public SpellScript
     }
 };
 
+// 444776 - Relentless Pursuit, 444777 - Vicious Agility (attached to 100 - Charge)
+class spell_warr_charge_slayer : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_VICIOUS_AGILITY, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_HEROIC_LEAP, SPELL_WARRIOR_RELENTLESS_PURSUIT, SPELL_WARRIOR_RELENTLESS_PURSUIT_SPEED,
+                SPELL_WARRIOR_RELENTLESS_PURSUIT_FREEDOM, SPELL_WARRIOR_RELENTLESS_PURSUIT_COOLDOWN });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (AuraEffect const* viciousAgility = caster->GetAuraEffect(SPELL_WARRIOR_VICIOUS_AGILITY, EFFECT_1))
+            caster->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_HEROIC_LEAP, -Seconds(viciousAgility->GetAmountAsInt()));
+
+        if (!caster->HasAura(SPELL_WARRIOR_RELENTLESS_PURSUIT))
+            return;
+
+        CastTriggered(caster, caster, SPELL_WARRIOR_RELENTLESS_PURSUIT_SPEED, GetSpell());
+        if (!caster->HasAura(SPELL_WARRIOR_RELENTLESS_PURSUIT_COOLDOWN))
+        {
+            caster->RemoveMovementImpairingAuras(true);
+            CastTriggered(caster, caster, SPELL_WARRIOR_RELENTLESS_PURSUIT_FREEDOM, GetSpell());
+            CastTriggered(caster, caster, SPELL_WARRIOR_RELENTLESS_PURSUIT_COOLDOWN, GetSpell());
+        }
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_charge_slayer::HandleAfterCast);
+    }
+};
+
+// 772 - Rend (attached to 845 - Cleave)
+class spell_warr_cleave_rend : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_REND, SPELL_WARRIOR_REND_AURA });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasSpell(SPELL_WARRIOR_REND);
+    }
+
+    void HandleRend(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_REND_AURA, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_cleave_rend::HandleRend, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 // 23881 - Bloodthirst
 // 335096 - Bloodbath
 class spell_warr_cold_steel_hot_blood_bloodthirst : public SpellScript
@@ -580,6 +1298,74 @@ class spell_warr_cold_steel_hot_blood_bloodthirst : public SpellScript
     }
 };
 
+// 334779 - Collateral Damage (attached to 1680 - Whirlwind)
+class spell_warr_collateral_damage_whirlwind : public SpellScript
+{
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_COLLATERAL_DAMAGE_BUFF);
+    }
+
+    void RemoveBuff() const
+    {
+        // the last of the three hits happens 400ms after the cast
+        Unit* caster = GetCaster();
+        caster->m_Events.AddEventAtOffset([caster] { caster->RemoveAurasDueToSpell(SPELL_WARRIOR_COLLATERAL_DAMAGE_BUFF); }, 500ms);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_collateral_damage_whirlwind::RemoveBuff);
+    }
+};
+
+// 429634 - Colossal Might
+class spell_warr_colossal_might : public AuraScript
+{
+    bool CheckProc(ProcEventInfo const& eventInfo) const
+    {
+        SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+        if (!spellInfo || !eventInfo.GetProcSpell())
+            return false;
+
+        // area attacks have to hit enough targets
+        if (spellInfo->Id == SPELL_WARRIOR_CLEAVE || spellInfo->Id == SPELL_WARRIOR_REVENGE)
+            return eventInfo.GetProcSpell()->GetUnitTargetCountForEffect(EFFECT_0) >= GetEffect(EFFECT_0)->GetAmountAsInt();
+
+        return true;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_colossal_might::CheckProc);
+    }
+};
+
+// 440989 - Colossal Might
+class spell_warr_colossal_might_buff : public AuraScript
+{
+    void CalculateArterialBleed(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_WARRIOR_ARTERIAL_BLEED))
+            amount = 0;
+    }
+
+    template <ChrSpecialization Spec>
+    void CalculateTideOfBattle(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        Player const* owner = GetUnitOwner()->ToPlayer();
+        if (!owner || owner->GetPrimarySpecialization() != Spec || !owner->HasAura(SPELL_WARRIOR_TIDE_OF_BATTLE))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_colossal_might_buff::CalculateArterialBleed, EFFECT_1, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_colossal_might_buff::CalculateTideOfBattle<ChrSpecialization::WarriorArms>, EFFECT_2, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_colossal_might_buff::CalculateTideOfBattle<ChrSpecialization::WarriorProtection>, EFFECT_3, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
 // 167105 - Colossus Smash
 // 262161 - Warbreaker
 class spell_warr_colossus_smash : public SpellScript
@@ -587,7 +1373,8 @@ class spell_warr_colossus_smash : public SpellScript
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_WARRIOR_COLOSSUS_SMASH_AURA, SPELL_WARRIOR_IN_FOR_THE_KILL, SPELL_WARRIOR_IN_FOR_THE_KILL_HASTE })
-            && ValidateSpellEffect({ { SPELL_WARRIOR_IN_FOR_THE_KILL, EFFECT_2 } });
+            && ValidateSpellEffect({ { SPELL_WARRIOR_IN_FOR_THE_KILL, EFFECT_2 }, { SPELL_WARRIOR_JUST_WARMING_UP, EFFECT_0 }, { SPELL_WARRIOR_BROAD_STROKES, EFFECT_0 }, { SPELL_WARRIOR_TACTICAL_EDGE, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_HEROIC_MIGHT, SPELL_WARRIOR_SWEEPING_STRIKES, SPELL_WARRIOR_SUDDEN_DEATH_BUFF });
     }
 
     void HandleHit()
@@ -610,6 +1397,26 @@ class spell_warr_colossus_smash : public SpellScript
     void HandleAfterCast()
     {
         Unit* caster = GetCaster();
+        if (AuraEffect const* rage = caster->GetAuraEffect(SPELL_WARRIOR_JUST_WARMING_UP, EFFECT_0))
+            caster->EnergizeBySpell(caster, GetSpellInfo(), rage->GetAmountAsInt(), POWER_RAGE);
+
+        if (AuraEffect const* broadStrokes = caster->GetAuraEffect(SPELL_WARRIOR_BROAD_STROKES, EFFECT_0))
+        {
+            CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
+            args.SetCustomArg(broadStrokes->GetAmountAsInt());
+            caster->CastSpell(caster, SPELL_WARRIOR_SWEEPING_STRIKES, args);
+        }
+
+        if (AuraEffect const* tacticalEdge = caster->GetAuraEffect(SPELL_WARRIOR_TACTICAL_EDGE, EFFECT_0))
+            caster->CastSpell(caster, SPELL_WARRIOR_SUDDEN_DEATH_BUFF, MakeTriggeredArgs(GetSpell())
+                .AddSpellMod(SPELLVALUE_AURA_STACK, tacticalEdge->GetAmountAsInt()));
+
+        // used up by the debuffs that were just applied
+        caster->RemoveAurasDueToSpell(SPELL_WARRIOR_HEROIC_MIGHT);
+
+        if (!caster->HasAura(SPELL_WARRIOR_IN_FOR_THE_KILL))
+            return;
+
         SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(SPELL_WARRIOR_IN_FOR_THE_KILL, DIFFICULTY_NONE);
         if (!spellInfo)
             return;
@@ -631,6 +1438,31 @@ private:
     bool _bonusHaste = false;
 };
 
+// 436707 - Crashing Thunder (attached to 6343 - Thunder Clap, 435222 - Thunder Blast)
+class spell_warr_crashing_thunder : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_CRASHING_THUNDER, SPELL_WARRIOR_IMPROVED_WHIRLWIND, SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->IsPlayer() && GetCaster()->HasAura(SPELL_WARRIOR_CRASHING_THUNDER) && GetCaster()->HasAura(SPELL_WARRIOR_IMPROVED_WHIRLWIND);
+    }
+
+    void HandleCleaveAura() const
+    {
+        if (GetUnitTargetCountForEffect(EFFECT_0) > 0)
+            ApplyWhirlwindCleaveAura(GetCaster()->ToPlayer(), GetCastDifficulty(), GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_crashing_thunder::HandleCleaveAura);
+    }
+};
+
 // 389306 - Critical Thinking
 class spell_warr_critical_thinking : public AuraScript
 {
@@ -649,6 +1481,106 @@ class spell_warr_critical_thinking : public AuraScript
     void Register() override
     {
         AfterEffectProc += AuraEffectProcFn(spell_warr_critical_thinking::HandleProc, EFFECT_1, SPELL_AURA_DUMMY);
+    }
+};
+
+// 1261056 - Crushing Combo
+class spell_warr_crushing_combo : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_CRUSHING_COMBO_BUFF });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*eventInfo*/)
+    {
+        PreventDefaultAction();
+
+        int32 const stacks = sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_CRUSHING_COMBO_BUFF, GetCastDifficulty())->StackAmount;
+        GetTarget()->CastSpell(GetTarget(), SPELL_WARRIOR_CRUSHING_COMBO_BUFF, MakeTriggeredArgs(nullptr)
+            .AddSpellMod(SPELLVALUE_AURA_STACK, stacks));
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_crushing_combo::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
+// 444778 - Culling Cyclone (attached to 50622 - Bladestorm, 95738 - Bladestorm Off-Hand)
+class spell_warr_culling_cyclone : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_CULLING_CYCLONE, EFFECT_0 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_CULLING_CYCLONE, EFFECT_0);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        int64 const targets = std::max<int64>(GetUnitTargetCountForEffect(spellEffectInfo.EffectIndex), 1);
+        if (AuraEffect const* bonus = GetCaster()->GetAuraEffect(SPELL_WARRIOR_CULLING_CYCLONE, EFFECT_0))
+            AddPct(pctMod, bonus->GetAmount() / targets);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_culling_cyclone::CalculateDamage);
+    }
+};
+
+// 1261062 - Mortal Wounds
+class spell_warr_deep_wounds_crit : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_DEEP_WOUNDS });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo) const
+    {
+        CastTriggered(GetTarget(), eventInfo.GetActionTarget(), SPELL_WARRIOR_DEEP_WOUNDS, eventInfo.GetProcSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_deep_wounds_crit::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 1280961 - Stance Mastery (attached to 386208 - Defensive Stance)
+class spell_warr_defensive_stance : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_5 } });
+    }
+
+    static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = -1; // never used up
+    }
+
+    void HandleAbsorb(AuraEffect const* /*aurEff*/, DamageInfo const& dmgInfo, uint32& absorbAmount) const
+    {
+        absorbAmount = 0;
+
+        Unit const* target = GetTarget();
+        if (!target->HasAura(SPELL_WARRIOR_STANCE_MASTERY))
+            return;
+
+        if (dmgInfo.GetDamage() >= target->CountPctFromMaxHealth(GetEffectInfo(EFFECT_4).CalcValue()))
+            absorbAmount = CalculatePct(dmgInfo.GetDamage(), GetEffectInfo(EFFECT_5).CalcValue());
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_defensive_stance::CalculateAbsorb, EFFECT_3, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectAbsorb += AuraEffectAbsorbFn(spell_warr_defensive_stance::HandleAbsorb, EFFECT_3);
     }
 };
 
@@ -683,6 +1615,118 @@ class spell_warr_deft_experience : public SpellScript
     }
 };
 
+// 436358 - Demolish
+class spell_warr_demolish : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_DEMOLISH_FIRST, SPELL_WARRIOR_DEMOLISH_SECOND, SPELL_WARRIOR_DEMOLISH_FINAL, SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF,
+            SPELL_WARRIOR_CELERITOUS_CONCLUSION, SPELL_WARRIOR_CELERITOUS_CONCLUSION_HASTE, SPELL_WARRIOR_CELERITOUS_CONCLUSION_CRIT });
+    }
+
+    void HandlePeriodic(AuraEffect const* aurEff)
+    {
+        Unit* caster = GetCaster();
+        if (!caster)
+            return;
+
+        // strikes happen after 1/8 and 3/8 of the channel and right before its end
+        uint32 const tick = aurEff->GetTickNumber();
+        uint32 const totalTicks = aurEff->GetTotalTicks();
+        if (_strikes == 0 && tick * 8 >= totalTicks)
+            Strike(caster, SPELL_WARRIOR_DEMOLISH_FIRST);
+        else if (_strikes == 1 && tick * 8 >= totalTicks * 3)
+            Strike(caster, SPELL_WARRIOR_DEMOLISH_SECOND);
+        else if (_strikes == 2 && tick + 1 >= totalTicks)
+        {
+            Strike(caster, SPELL_WARRIOR_DEMOLISH_FINAL);
+
+            caster->RemoveAurasDueToSpell(SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF);
+            if (caster->HasAura(SPELL_WARRIOR_CELERITOUS_CONCLUSION))
+            {
+                CastTriggered(caster, caster, SPELL_WARRIOR_CELERITOUS_CONCLUSION_HASTE);
+                CastTriggered(caster, caster, SPELL_WARRIOR_CELERITOUS_CONCLUSION_CRIT);
+            }
+        }
+    }
+
+    void Strike(Unit* caster, uint32 spellId)
+    {
+        ++_strikes;
+
+        // Demolish disables other abilities while it is channeled
+        CastSpellExtraArgs args = MakeTriggeredArgs(nullptr);
+        args.TriggerFlags |= TRIGGERED_IGNORE_CASTER_AURASTATE;
+        caster->CastSpell(GetTarget(), spellId, args);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_demolish::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+
+    uint32 _strikes = 0;
+};
+
+// 440884, 440886, 440888 - Demolish
+class spell_warr_demolish_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_DOMINANCE_OF_THE_COLOSSUS, SPELL_WARRIOR_WRECKED, SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF, SPELL_WARRIOR_DECIMATOR, SPELL_WARRIOR_DEEP_WOUNDS });
+    }
+
+    void HandleHit() const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        if (!target->IsAlive())
+            return;
+
+        if (caster->HasAura(SPELL_WARRIOR_DOMINANCE_OF_THE_COLOSSUS))
+        {
+            if (Aura const* colossalMight = caster->GetAura(SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF))
+            {
+                target->RemoveAurasDueToSpell(SPELL_WARRIOR_WRECKED, caster->GetGUID());
+                caster->CastSpell(target, SPELL_WARRIOR_WRECKED, MakeTriggeredArgs(GetSpell())
+                    .AddSpellMod(SPELLVALUE_AURA_STACK, colossalMight->GetStackAmount()));
+            }
+        }
+
+        if (GetSpellInfo()->Id == SPELL_WARRIOR_DEMOLISH_FINAL && caster->HasAura(SPELL_WARRIOR_DECIMATOR))
+            CastTriggered(caster, target, SPELL_WARRIOR_DEEP_WOUNDS, GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_warr_demolish_damage::HandleHit);
+    }
+};
+
+// 1264330 - Devastating Focus (attached to 236282 - Devastator)
+class spell_warr_devastating_focus : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_DEVASTATING_FOCUS, SPELL_WARRIOR_DEVASTATING_FOCUS_DEBUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_DEVASTATING_FOCUS);
+    }
+
+    void HandleDebuff(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_DEVASTATING_FOCUS_DEBUFF, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_devastating_focus::HandleDebuff, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 // 236279 - Devastator
 class spell_warr_devastator : public AuraScript
 {
@@ -706,6 +1750,55 @@ class spell_warr_devastator : public AuraScript
     void Register() override
     {
         OnEffectProc += AuraEffectProcFn(spell_warr_devastator::OnProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
+// 262150 - Dreadnaught (attached to 7384 - Overpower)
+class spell_warr_dreadnaught : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_DREADNAUGHT, SPELL_WARRIOR_DREADNAUGHT_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_DREADNAUGHT);
+    }
+
+    void HandleWave(SpellEffIndex /*effIndex*/) const
+    {
+        if (GetHitUnit() == GetExplTargetUnit())
+            GetCaster()->CastSpell(GetHitUnit()->GetPosition(), SPELL_WARRIOR_DREADNAUGHT_DAMAGE, MakeTriggeredArgs(GetSpell()));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_dreadnaught::HandleWave, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 440992 - Earthquaker (attached to 46968 - Shockwave)
+class spell_warr_earthquaker : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_EARTHQUAKER, SPELL_WARRIOR_EARTHQUAKER_KNOCK_UP });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_EARTHQUAKER);
+    }
+
+    void HandleKnockUp(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_EARTHQUAKER_KNOCK_UP, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_earthquaker::HandleKnockUp, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
     }
 };
 
@@ -791,7 +1884,8 @@ class spell_warr_execute : public SpellScript
                 .BaseRageCost = baseCost,
                 .OptionalRageCost = optionalCost,
                 .DamageRageSpent = GetSuddenDeathRageCost().value_or(rageSpent),
-                .RefundRage = CalculatePct(rageSpent, GetEffectInfo(EFFECT_1).CalcValueAsInt())
+                .RefundRage = CalculatePct(rageSpent, GetEffectInfo(EFFECT_1).CalcValueAsInt()),
+                .SuddenDeath = GetCaster()->HasAura(SPELL_WARRIOR_SUDDEN_DEATH_BUFF)
             }
         });
     }
@@ -804,10 +1898,11 @@ class spell_warr_execute : public SpellScript
 public:
     struct TriggerArgs
     {
-        int32 BaseRageCost;
-        int32 OptionalRageCost;
-        int32 DamageRageSpent;
-        int32 RefundRage;
+        int32 BaseRageCost = 0;
+        int32 OptionalRageCost = 0;
+        int32 DamageRageSpent = 0;
+        int32 RefundRage = 0;
+        bool SuddenDeath = false;
     };
 };
 
@@ -830,6 +1925,38 @@ class spell_warr_execute_damage : public SpellScript
     void Register() override
     {
         CalcDamage += SpellCalcDamageFn(spell_warr_execute_damage::CalculateExecuteDamage);
+    }
+};
+
+// 444770 - Death Drive (attached to 260798 - Execute, 280849 - Execute, 163558 - Execute Off-Hand)
+class spell_warr_execute_death_drive : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_DEATH_DRIVE, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_DEATH_DRIVE_HEAL });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_DEATH_DRIVE, EFFECT_0);
+    }
+
+    void HandleHeal() const
+    {
+        spell_warr_execute::TriggerArgs const* triggerArgs = std::any_cast<spell_warr_execute::TriggerArgs>(&GetSpell()->m_customArg);
+        if (!triggerArgs || !triggerArgs->SuddenDeath || GetHitDamage() <= 0)
+            return;
+
+        Unit* caster = GetCaster();
+        if (AuraEffect const* healPct = caster->GetAuraEffect(SPELL_WARRIOR_DEATH_DRIVE, EFFECT_0))
+            caster->CastSpell(caster, SPELL_WARRIOR_DEATH_DRIVE_HEAL, MakeTriggeredArgs(GetSpell())
+                .AddSpellBP0(CalculatePct(SpellEffectValue(GetHitDamage()), healPct->GetAmount())));
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_warr_execute_death_drive::HandleHeal);
     }
 };
 
@@ -858,6 +1985,248 @@ class spell_warr_execute_refund_rage : public SpellScript
     {
         // abuse OnCalculateResistAbsorb to determine if this spell will kill target or not (its still not perfect - happens before absorbs are applied)
         OnCalculateResistAbsorb += SpellOnResistAbsorbCalculateFn(spell_warr_execute_refund_rage::DetermineKillStatus);
+    }
+};
+
+// 52437, 280776 - Sudden Death (attached to 163201, 281000, 5308, 280735 - Execute)
+class spell_warr_execute_sudden_death : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_IMMINENT_DEMISE, EFFECT_1 }, { SPELL_WARRIOR_UNRELENTING_ONSLAUGHT, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_SUDDEN_DEATH_BUFF, SPELL_WARRIOR_SUDDEN_DEATH_BUFF_FURY, SPELL_WARRIOR_IMMINENT_DEMISE_BUFF,
+                SPELL_WARRIOR_EXECUTIONER, SPELL_WARRIOR_OVERWHELMED, SPELL_WARRIOR_BLADESTORM, SPELL_WARRIOR_BLADESTORM_SLAYER });
+    }
+
+    void CheckSuddenDeath()
+    {
+        _suddenDeath = GetCaster()->HasAura(SPELL_WARRIOR_SUDDEN_DEATH_BUFF) || GetCaster()->HasAura(SPELL_WARRIOR_SUDDEN_DEATH_BUFF_FURY);
+    }
+
+    void HandleFuryStrikes(SpellEffIndex effIndex)
+    {
+        if (!_suddenDeath || GetEffectInfo(effIndex).TriggerSpell == SPELL_WARRIOR_EXECUTE_DAMAGE)
+            return;
+
+        // tell the strikes that they were made with Sudden Death
+        PreventHitDefaultEffect(effIndex);
+
+        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
+        args.SetCustomArg(spell_warr_execute::TriggerArgs{ .SuddenDeath = true });
+        GetCaster()->CastSpell(GetHitUnit(), GetEffectInfo(effIndex).TriggerSpell, args);
+    }
+
+    void HandleAfterCast() const
+    {
+        if (!_suddenDeath)
+            return;
+
+        Unit* caster = GetCaster();
+        if (Aura const* imminentDemise = caster->GetAura(SPELL_WARRIOR_IMMINENT_DEMISE))
+        {
+            CastTriggered(caster, caster, SPELL_WARRIOR_IMMINENT_DEMISE_BUFF, GetSpell());
+            if (caster->HasAura(SPELL_WARRIOR_REAP_THE_STORM) && roll_chance(imminentDemise->GetEffect(EFFECT_1)->GetAmount()))
+                CastReapTheStorm(caster, GetSpell());
+        }
+
+        Aura const* unrelentingOnslaught = caster->GetAura(SPELL_WARRIOR_UNRELENTING_ONSLAUGHT);
+        Aura const* executioner = caster->GetAura(SPELL_WARRIOR_EXECUTIONER);
+        if (unrelentingOnslaught && executioner)
+        {
+            int32 const stacks = executioner->GetStackAmount();
+            Seconds const reduction(unrelentingOnslaught->GetEffect(EFFECT_0)->GetAmountAsInt() * stacks);
+            // both Bladestorms share their charges
+            caster->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_BLADESTORM_SLAYER, -reduction);
+            if (sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_BLADESTORM, GetCastDifficulty())->ChargeCategoryId != sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_BLADESTORM_SLAYER, GetCastDifficulty())->ChargeCategoryId)
+                caster->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_BLADESTORM, -reduction);
+
+            if (Unit* target = GetExplTargetUnit())
+                if (target->IsAlive())
+                    caster->CastSpell(target, SPELL_WARRIOR_OVERWHELMED, MakeTriggeredArgs(GetSpell())
+                        .AddSpellMod(SPELLVALUE_AURA_STACK, unrelentingOnslaught->GetEffect(EFFECT_1)->GetAmountAsInt() * stacks));
+        }
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_execute_sudden_death::CheckSuddenDeath);
+        OnEffectLaunchTarget += SpellEffectFn(spell_warr_execute_sudden_death::HandleFuryStrikes, EFFECT_ALL, SPELL_EFFECT_TRIGGER_SPELL);
+        AfterCast += SpellCastFn(spell_warr_execute_sudden_death::HandleAfterCast);
+    }
+
+    bool _suddenDeath = false;
+};
+
+// 445584 - Executioner
+class spell_warr_executioner : public AuraScript
+{
+    void CalculateShowNoMercy(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_WARRIOR_SHOW_NO_MERCY))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_executioner::CalculateShowNoMercy, EFFECT_1, SPELL_AURA_ADD_FLAT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_executioner::CalculateShowNoMercy, EFFECT_2, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
+// 383703 - Fatality (attached to 260798 - Execute)
+class spell_warr_fatality : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_FATAL_MARK, SPELL_WARRIOR_FATAL_MARK_DAMAGE });
+    }
+
+    void HandleFatalMark() const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        Aura* fatalMark = target->GetAura(SPELL_WARRIOR_FATAL_MARK, caster->GetGUID());
+        if (!fatalMark)
+            return;
+
+        int32 const stacks = fatalMark->GetStackAmount();
+        fatalMark->Remove();
+
+        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
+        args.SetCustomArg(stacks);
+        caster->CastSpell(target, SPELL_WARRIOR_FATAL_MARK_DAMAGE, args);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_warr_fatality::HandleFatalMark);
+    }
+};
+
+// 383706 - Fatal Mark
+class spell_warr_fatality_damage : public SpellScript
+{
+    void CalculateDamage(SpellEffectInfo const& /*spellEffectInfo*/, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        if (int32 const* stacks = std::any_cast<int32>(&GetSpell()->m_customArg))
+            pctMod *= *stacks;
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_fatality_damage::CalculateDamage);
+    }
+};
+
+// 1271925 - Fearless (attached to 18499 - Berserker Rage, 384100 - Berserker Shout)
+class spell_warr_fearless : public SpellScript
+{
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_FEARLESS);
+    }
+
+    void RemoveImpairingAuras() const
+    {
+        GetCaster()->RemoveMovementImpairingAuras(true);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_fearless::RemoveImpairingAuras);
+    }
+};
+
+// 202316 - Fervor of Battle (attached to 845 - Cleave, 199658 - Whirlwind)
+class spell_warr_fervor_of_battle : public SpellScript
+{
+public:
+    struct FreeSlam { };
+
+private:
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_FERVOR_OF_BATTLE, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_SLAM, SPELL_WARRIOR_HEROIC_STRIKE, SPELL_WARRIOR_MASTER_OF_WARFARE_PROC });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_FERVOR_OF_BATTLE, EFFECT_0);
+    }
+
+    void SaveFirstTarget()
+    {
+        if (_firstTarget.IsEmpty())
+            _firstTarget = GetHitUnit()->GetGUID();
+    }
+
+    void CastSlam() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* minTargets = caster->GetAuraEffect(SPELL_WARRIOR_FERVOR_OF_BATTLE, EFFECT_0);
+        if (!minTargets || GetUnitTargetCountForEffect(EFFECT_0) < minTargets->GetAmountAsInt())
+            return;
+
+        Unit* target = GetPrimaryTarget(caster);
+        if (!target || !caster->IsWithinMeleeRange(target))
+            target = ObjectAccessor::GetUnit(*caster, _firstTarget);
+
+        if (!target || !target->IsAlive())
+            return;
+
+        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
+        args.SetCustomArg(FreeSlam());
+        caster->CastSpell(target, caster->HasAura(SPELL_WARRIOR_MASTER_OF_WARFARE_PROC) ? SPELL_WARRIOR_HEROIC_STRIKE : SPELL_WARRIOR_SLAM, args);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_warr_fervor_of_battle::SaveFirstTarget);
+        AfterCast += SpellCastFn(spell_warr_fervor_of_battle::CastSlam);
+    }
+
+    ObjectGuid _firstTarget;
+};
+
+// 202316 - Fervor of Battle (attached to 1464 - Slam, 1269383 - Heroic Strike)
+class spell_warr_fervor_of_battle_slam : public SpellScript
+{
+    void CalculateDamage(SpellEffectInfo const& /*spellEffectInfo*/, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        if (GetSpell()->m_customArg.type() != typeid(spell_warr_fervor_of_battle::FreeSlam))
+            return;
+
+        if (AuraEffect const* bonus = GetCaster()->GetAuraEffect(SPELL_WARRIOR_FERVOR_OF_BATTLE, EFFECT_1))
+            AddPct(pctMod, bonus->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_fervor_of_battle_slam::CalculateDamage);
+    }
+};
+
+// 444773 - Fierce Followthrough
+class spell_warr_fierce_followthrough : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_FIERCE_FOLLOWTHROUGH_BUFF });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*eventInfo*/)
+    {
+        PreventDefaultAction();
+
+        // the ability that crits first has to use up the previous buff
+        Unit* target = GetTarget();
+        target->m_Events.AddEventAtOffset([target] { CastTriggered(target, target, SPELL_WARRIOR_FIERCE_FOLLOWTHROUGH_BUFF); }, 1ms);
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_fierce_followthrough::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
     }
 };
 
@@ -932,6 +2301,292 @@ class spell_warr_frothing_berserker : public AuraScript
     }
 };
 
+// 460670 - Lightning Strike Ground Current
+class spell_warr_ground_current : public SpellScript
+{
+    void FilterTargets(std::list<WorldObject*>& targets) const
+    {
+        targets.remove(GetExplTargetWorldObject());
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_warr_ground_current::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+    }
+};
+
+// 383877 - Hack and Slash
+class spell_warr_hack_and_slash : public AuraScript
+{
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        // all four strikes share their family flags, only the first one is allowed to proc
+        return eventInfo.GetSpellInfo() && eventInfo.GetSpellInfo()->Id == SPELL_WARRIOR_RAMPAGE_FIRST_HIT;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_hack_and_slash::CheckProc);
+    }
+};
+
+// 1235088 - Heavy Handed (attached to 260798 - Execute)
+class spell_warr_heavy_handed : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_HEAVY_HANDED, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_HEAVY_HANDED, EFFECT_1);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* victim, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        if (GetUnitTargetIndexForEffect(victim->GetGUID(), spellEffectInfo.EffectIndex) == 0)
+            return;
+
+        if (AuraEffect const* secondaryDamage = GetCaster()->GetAuraEffect(SPELL_WARRIOR_HEAVY_HANDED, EFFECT_1))
+            ApplyPct(pctMod, secondaryDamage->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_heavy_handed::CalculateDamage);
+    }
+};
+
+// 203177 - Heavy Repercussions (attached to 23922 - Shield Slam)
+class spell_warr_heavy_repercussions : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_HEAVY_REPERCUSSIONS, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_BLOCK_AURA });
+    }
+
+    void ExtendShieldBlock() const
+    {
+        AuraEffect const* extension = GetCaster()->GetAuraEffect(SPELL_WARRIOR_HEAVY_REPERCUSSIONS, EFFECT_0);
+        Aura* shieldBlock = GetCaster()->GetAura(SPELL_WARRIOR_SHIELD_BLOCK_AURA);
+        if (!extension || !shieldBlock)
+            return;
+
+        int32 const duration = shieldBlock->GetDuration() + extension->GetAmountAsInt() * 10; // 100 = 1 second
+        shieldBlock->SetMaxDuration(std::max(shieldBlock->GetMaxDuration(), duration));
+        shieldBlock->SetDuration(duration);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_heavy_repercussions::ExtendShieldBlock);
+    }
+};
+
+// 1269383 - Heroic Strike
+class spell_warr_heroic_strike : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_MASTER_OF_WARFARE_PROC, SPELL_WARRIOR_HEROIC_MIGHT_TALENT, SPELL_WARRIOR_HEROIC_MIGHT });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        caster->RemoveAurasDueToSpell(SPELL_WARRIOR_MASTER_OF_WARFARE_PROC);
+
+        if (caster->HasAura(SPELL_WARRIOR_HEROIC_MIGHT_TALENT))
+            CastTriggered(caster, caster, SPELL_WARRIOR_HEROIC_MIGHT, GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_heroic_strike::HandleAfterCast);
+    }
+};
+
+// 190456 - Ignore Pain (Protection)
+// 1277297 - Ignore Pain (Arms, Fury)
+class spell_warr_ignore_pain : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    void CalculateAbsorb(AuraEffect const* aurEff, SpellEffectValue& amount, bool& canBeRecalculated) const
+    {
+        canBeRecalculated = false;
+
+        // Protection adds the remaining amount to the new one, up to 30% of maximum health
+        if (GetSpellInfo()->GetEffects().size() <= EFFECT_3)
+            return;
+
+        amount += std::max<SpellEffectValue>(aurEff->GetAmount(), 0.0);
+
+        SpellEffectValue const capPct = GetEffectInfo(EFFECT_3).CalcValue();
+        if (capPct > 0.0)
+            amount = std::min<SpellEffectValue>(amount, GetUnitOwner()->CountPctFromMaxHealth(capPct));
+    }
+
+    void HandleAbsorb(AuraEffect const* /*aurEff*/, DamageInfo const& dmgInfo, uint32& absorbAmount) const
+    {
+        // only a part of every hit is ignored
+        absorbAmount = std::min<uint32>(absorbAmount, CalculatePct(dmgInfo.GetDamage(), GetEffectInfo(EFFECT_1).CalcValue()));
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_ignore_pain::CalculateAbsorb, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectAbsorb += AuraEffectAbsorbFn(spell_warr_ignore_pain::HandleAbsorb, EFFECT_0);
+    }
+};
+
+// 384072 - Impenetrable Wall (attached to 23922 - Shield Slam)
+class spell_warr_impenetrable_wall : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_IMPENETRABLE_WALL, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_WALL });
+    }
+
+    void ReduceCooldown() const
+    {
+        if (AuraEffect const* reduction = GetCaster()->GetAuraEffect(SPELL_WARRIOR_IMPENETRABLE_WALL, EFFECT_0))
+            GetCaster()->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_SHIELD_WALL, -Seconds(reduction->GetAmountAsInt()));
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_impenetrable_wall::ReduceCooldown);
+    }
+};
+
+// 202095 - Indomitable
+class spell_warr_indomitable : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_INDOMITABLE_HEAL })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        Spell const* procSpell = eventInfo.GetProcSpell();
+        return procSpell && procSpell->GetPowerTypeCostAmount(POWER_RAGE).value_or(0) > 0;
+    }
+
+    void HandleProc(ProcEventInfo const& eventInfo)
+    {
+        int32 const threshold = GetEffect(EFFECT_1)->GetAmountAsInt();
+        if (threshold <= 0)
+            return;
+
+        _rageSpent += *eventInfo.GetProcSpell()->GetPowerTypeCostAmount(POWER_RAGE);
+        int32 const heals = _rageSpent / threshold;
+        _rageSpent %= threshold;
+        if (heals)
+            GetTarget()->CastSpell(GetTarget(), SPELL_WARRIOR_INDOMITABLE_HEAL, MakeTriggeredArgs(nullptr)
+                .AddSpellBP0(heals * GetEffect(EFFECT_0)->GetAmount() / 10.0));
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_indomitable::CheckProc);
+        OnProc += AuraProcFn(spell_warr_indomitable::HandleProc);
+    }
+
+    int32 _rageSpent = 0;
+};
+
+// 1244091 - Interpose
+class spell_warr_interpose : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = -1; // placeholder effect, without this the first hit would remove the aura
+    }
+
+    void HandleSplit(AuraEffect const* /*aurEff*/, DamageInfo const& /*dmgInfo*/, uint32 const& splitAmount)
+    {
+        Unit const* caster = GetCaster();
+        if (!caster)
+            return;
+
+        _redirectedDamage += splitAmount;
+        if (_redirectedDamage >= caster->CountPctFromMaxHealth(GetEffectInfo(EFFECT_2).CalcValue()))
+            SetDuration(1); // removing it here would destroy the effect that is being processed
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_interpose::CalculateAbsorb, EFFECT_1, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectSplit += AuraEffectSplitFn(spell_warr_interpose::HandleSplit, EFFECT_0);
+    }
+
+    uint64 _redirectedDamage = 0;
+};
+
+// 202603 - Into the Fray
+class spell_warr_into_the_fray : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_INTO_THE_FRAY_BUFF });
+    }
+
+    void HandlePeriodic(AuraEffect const* aurEff) const
+    {
+        Unit* target = GetTarget();
+
+        int32 nearbyUnits = 0;
+        float const radius = aurEff->GetAmount();
+        auto work = [&nearbyUnits, target, radius](Unit const* unit)
+        {
+            if (unit == target || !unit->IsAlive() || unit->IsCritter() || unit->IsTotem() || !target->IsWithinDistInMap(unit, radius))
+                return;
+
+            if (target->IsValidAttackTarget(unit) || (target->IsFriendlyTo(unit) && unit->IsControlledByPlayer()))
+                ++nearbyUnits;
+        };
+        Trinity::UnitWorker worker(target, work);
+        Cell::VisitAllObjects(target, worker, radius);
+
+        int32 const stacks = std::min<int32>(nearbyUnits, sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_INTO_THE_FRAY_BUFF, GetCastDifficulty())->StackAmount);
+        Aura* buff = target->GetAura(SPELL_WARRIOR_INTO_THE_FRAY_BUFF);
+        if (!stacks)
+        {
+            if (buff)
+                buff->Remove();
+        }
+        else if (!buff)
+            target->CastSpell(target, SPELL_WARRIOR_INTO_THE_FRAY_BUFF, CastSpellExtraArgs(aurEff).AddSpellMod(SPELLVALUE_AURA_STACK, stacks));
+        else if (buff->GetStackAmount() != stacks)
+            buff->SetStackAmount(stacks);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        GetTarget()->RemoveAurasDueToSpell(SPELL_WARRIOR_INTO_THE_FRAY_BUFF);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_into_the_fray::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_into_the_fray::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 // 438590 - Keep Your Feet on the Ground
 class spell_warr_keep_your_feet_on_the_ground : public AuraScript
 {
@@ -944,6 +2599,216 @@ class spell_warr_keep_your_feet_on_the_ground : public AuraScript
     void Register() override
     {
         DoCheckEffectProc += AuraCheckEffectProcFn(spell_warr_keep_your_feet_on_the_ground::CheckProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+};
+
+// 436148 - Ground Current, 437134 - Avatar of the Storm (attached to 435791 - Lightning Strike)
+class spell_warr_lightning_strike : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_2 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_GROUND_CURRENT, SPELL_WARRIOR_GROUND_CURRENT_DAMAGE, SPELL_WARRIOR_AVATAR });
+    }
+
+    void HandleHit(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* caster = GetCaster();
+        if (caster->HasAura(SPELL_WARRIOR_GROUND_CURRENT))
+            CastTriggered(caster, GetHitUnit(), SPELL_WARRIOR_GROUND_CURRENT_DAMAGE, GetSpell());
+
+        Aura const* avatarOfTheStorm = caster->GetAura(SPELL_WARRIOR_AVATAR_OF_THE_STORM);
+        if (avatarOfTheStorm && !caster->HasAura(SPELL_WARRIOR_AVATAR) && roll_chance(avatarOfTheStorm->GetEffect(EFFECT_1)->GetAmount()))
+            caster->CastSpell(caster, SPELL_WARRIOR_AVATAR, MakeTriggeredArgs(GetSpell())
+                .AddSpellMod(SPELLVALUE_DURATION, avatarOfTheStorm->GetEffect(EFFECT_2)->GetAmountAsInt() * IN_MILLISECONDS));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_lightning_strike::HandleHit, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 434969 - Lightning Strikes, 437079 - Flashing Skies, attached to the following spells:
+// 6343 - Thunder Clap, 435222 - Thunder Blast, 6572 - Revenge, 85288 - Raging Blow, 335097 - Crushing Blow, 163201, 281000, 5308, 280735 - Execute
+class spell_warr_lightning_strikes : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_LIGHTNING_STRIKES, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_LIGHTNING_STRIKE, SPELL_WARRIOR_FLASHING_SKIES, SPELL_WARRIOR_AVATAR });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_LIGHTNING_STRIKES, EFFECT_1);
+    }
+
+    void SaveTarget()
+    {
+        if (GetHitUnit() != GetCaster())
+            _targets.push_back(GetHitUnit()->GetGUID());
+    }
+
+    void HandleLightning() const
+    {
+        if (_targets.empty())
+            return;
+
+        Unit* caster = GetCaster();
+        if (Aura const* talent = caster->GetAura(SPELL_WARRIOR_LIGHTNING_STRIKES))
+        {
+            SpellEffectValue chance = talent->GetEffect(EFFECT_0)->GetAmount();
+            if (caster->HasAura(SPELL_WARRIOR_AVATAR))
+                AddPct(chance, talent->GetEffect(EFFECT_1)->GetAmount());
+
+            if (roll_chance(chance))
+                CastLightning(caster);
+        }
+
+        if (GetSpellInfo()->Id == SPELL_WARRIOR_THUNDER_BLAST_DAMAGE && caster->HasAura(SPELL_WARRIOR_FLASHING_SKIES))
+            CastLightning(caster);
+    }
+
+    void CastLightning(Unit* caster) const
+    {
+        Unit* target = ObjectAccessor::GetUnit(*caster, Trinity::Containers::SelectRandomContainerElement(_targets));
+        if (target && target->IsAlive())
+            CastTriggered(caster, target, SPELL_WARRIOR_LIGHTNING_STRIKE, GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_warr_lightning_strikes::SaveTarget);
+        AfterCast += SpellCastFn(spell_warr_lightning_strikes::HandleLightning);
+    }
+
+    std::vector<ObjectGuid> _targets;
+};
+
+// 1273075 - Mass Execution (attached to 845 - Cleave, 199658 - Whirlwind, 199850 - Whirlwind, 411547 - Whirlwind)
+class spell_warr_mass_execution : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_MASS_EXECUTION, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_MASS_EXECUTION, EFFECT_1);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& /*spellEffectInfo*/, Unit const* victim, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_WARRIOR_MASS_EXECUTION);
+        if (talent && victim->HealthBelowPct(talent->GetEffect(EFFECT_1)->GetAmount()))
+            AddPct(pctMod, talent->GetEffect(EFFECT_0)->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_mass_execution::CalculateDamage);
+    }
+};
+
+// 1269314 - Master of Warfare
+class spell_warr_master_of_warfare : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_MASTER_OF_WARFARE_PROC });
+    }
+
+    bool CheckProc(ProcEventInfo const& /*eventInfo*/)
+    {
+        if (GetTarget()->HasAura(SPELL_WARRIOR_MASTER_OF_WARFARE_PROC))
+            return false;
+
+        // The chance is not in the spell data. It grows with every failed attempt and averages 15%
+        if (!roll_chance(3.2221f * ++_attempts))
+            return false;
+
+        _attempts = 0;
+        return true;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_master_of_warfare::CheckProc);
+    }
+
+    uint32 _attempts = 0;
+};
+
+// 1269394 - Master of Warfare
+class spell_warr_master_of_warfare_buff : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_MASTER_OF_WARFARE_DAMAGE_TALENT, EFFECT_1 } });
+    }
+
+    template <SpellEffIndex TalentEffect>
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        amount = 0;
+        if (AuraEffect const* talent = GetUnitOwner()->GetAuraEffect(SPELL_WARRIOR_MASTER_OF_WARFARE_DAMAGE_TALENT, TalentEffect))
+            amount = talent->GetAmount() / 10.0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_master_of_warfare_buff::CalculateAmount<EFFECT_0>, EFFECT_1, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_master_of_warfare_buff::CalculateAmount<EFFECT_1>, EFFECT_2, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
+// 385059 - Odyn's Fury
+class spell_warr_odyns_fury : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_ENRAGE });
+    }
+
+    void HandleEnrage() const
+    {
+        CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_ENRAGE, GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_odyns_fury::HandleEnrage);
+    }
+};
+
+// 429637 - One Against Many (attached to 46968 - Shockwave, 845 - Cleave, 199658, 199850, 411547 - Whirlwind, 6572 - Revenge)
+class spell_warr_one_against_many : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_ONE_AGAINST_MANY, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_ONE_AGAINST_MANY, EFFECT_1);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_WARRIOR_ONE_AGAINST_MANY);
+        if (!talent)
+            return;
+
+        int64 const targets = std::min<int64>(GetUnitTargetCountForEffect(spellEffectInfo.EffectIndex), talent->GetEffect(EFFECT_1)->GetAmountAsInt());
+        AddPct(pctMod, talent->GetEffect(EFFECT_0)->GetAmount() * targets);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_one_against_many::CalculateDamage);
     }
 };
 
@@ -980,6 +2845,31 @@ class spell_warr_overpowering_finish : public SpellScript
     }
 };
 
+// 444775 - Reap the Storm (attached to 446005 - Reap the Storm)
+// 444772 - Overwhelming Blades (attached to 50622 - Bladestorm)
+class spell_warr_overwhelmed : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_OVERWHELMING_BLADES, SPELL_WARRIOR_OVERWHELMED });
+    }
+
+    bool Load() override
+    {
+        return GetSpellInfo()->Id == SPELL_WARRIOR_REAP_THE_STORM_DAMAGE || GetCaster()->HasAura(SPELL_WARRIOR_OVERWHELMING_BLADES);
+    }
+
+    void HandleDebuff(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_OVERWHELMED, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_overwhelmed::HandleDebuff, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 // 382551 - Pain and Gain (heal)
 class spell_warr_pain_and_gain_heal : public SpellScript
 {
@@ -991,6 +2881,57 @@ class spell_warr_pain_and_gain_heal : public SpellScript
     void Register() override
     {
         CalcHealing += SpellCalcDamageFn(spell_warr_pain_and_gain_heal::CalculateHeal);
+    }
+};
+
+// 1278009 - Phalanx (attached to 23922 - Shield Slam)
+class spell_warr_phalanx : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_PHALANX_BUFF, SPELL_WARRIOR_PHALANX_WAVE });
+    }
+
+    void CheckBuff()
+    {
+        _hasBuff = GetCaster()->HasAura(SPELL_WARRIOR_PHALANX_BUFF);
+    }
+
+    void CastWave() const
+    {
+        if (!_hasBuff)
+            return;
+
+        if (Unit* target = GetExplTargetUnit())
+            CastTriggered(GetCaster(), target, SPELL_WARRIOR_PHALANX_WAVE, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_phalanx::CheckBuff);
+        AfterCast += SpellCastFn(spell_warr_phalanx::CastWave);
+    }
+
+    bool _hasBuff = false;
+};
+
+// 1270116 - Phalanx
+class spell_warr_phalanx_wave : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_PHALANX_DAMAGE_REDUCTION, SPELL_WARRIOR_PHALANX_TALENT_3 });
+    }
+
+    void HandleDebuff(SpellEffIndex /*effIndex*/) const
+    {
+        if (GetCaster()->HasAura(SPELL_WARRIOR_PHALANX_TALENT_3))
+            CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_PHALANX_DAMAGE_REDUCTION, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_phalanx_wave::HandleDebuff, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
     }
 };
 
@@ -1065,7 +3006,7 @@ class spell_warr_heroic_leap : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_WARRIOR_TAUNT });
+        return ValidateSpellInfo({ SPELL_WARRIOR_TAUNT, SPELL_WARRIOR_CHARGE });
     }
 
     SpellCastResult CheckElevation() const
@@ -1102,7 +3043,10 @@ class spell_warr_heroic_leap : public SpellScript
     {
         if (Player* playerCaster = GetCaster()->ToPlayer())
             if (playerCaster->GetPrimarySpecialization() == ChrSpecialization::WarriorProtection)
-                playerCaster->GetSpellHistory()->ResetCooldown(SPELL_WARRIOR_TAUNT);
+                playerCaster->GetSpellHistory()->ResetCooldown(SPELL_WARRIOR_TAUNT, true);
+
+        if (AuraEffect const* viciousAgility = GetCaster()->GetAuraEffect(SPELL_WARRIOR_VICIOUS_AGILITY, EFFECT_0))
+            GetCaster()->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_CHARGE, -Seconds(viciousAgility->GetAmountAsInt()));
     }
 
     void Register() override
@@ -1607,6 +3551,31 @@ class spell_warr_mortal_strike : public SpellScript
     }
 };
 
+// 383873 - Hack and Slash, 456120 - Opportunist (attached to 85288 - Raging Blow, 335097 - Crushing Blow)
+class spell_warr_raging_blow_consume_buffs : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_HACK_AND_SLASH_BUFF, SPELL_WARRIOR_OPPORTUNIST_BUFF });
+    }
+
+    void ConsumeBuffs() const
+    {
+        // both strikes happen after the cast is finished (50ms and 100ms)
+        Unit* caster = GetCaster();
+        caster->m_Events.AddEventAtOffset([caster]
+        {
+            caster->RemoveAurasDueToSpell(SPELL_WARRIOR_HACK_AND_SLASH_BUFF);
+            caster->RemoveAuraFromStack(SPELL_WARRIOR_OPPORTUNIST_BUFF);
+        }, 150ms);
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_raging_blow_consume_buffs::ConsumeBuffs);
+    }
+};
+
 // 383854 - Improved Raging Blow (attached to 85288 - Raging Blow, 335097 - Crushing Blow)
 // 392936 - Wrath and Fury (attached to 85288 - Raging Blow, 335097 - Crushing Blow)
 class spell_warr_raging_blow_cooldown_reset : public SpellScript
@@ -1633,8 +3602,9 @@ class spell_warr_raging_blow_cooldown_reset : public SpellScript
         if (caster->HasAura(SPELL_WARRIOR_IMPROVED_RAGING_BLOW))
             value = GetEffectValue();
 
-        if (AuraEffect const* auraEffect = caster->GetAuraEffect(SPELL_WARRIOR_WRATH_AND_FURY, EFFECT_0))
-            value += auraEffect->GetAmount();
+        if (caster->HasAura(SPELL_WARRIOR_ENRAGE))
+            if (AuraEffect const* auraEffect = caster->GetAuraEffect(SPELL_WARRIOR_WRATH_AND_FURY, EFFECT_0))
+                value += auraEffect->GetAmount();
 
         if (roll_chance(value))
         {
@@ -1643,6 +3613,10 @@ class spell_warr_raging_blow_cooldown_reset : public SpellScript
                 .TriggeringSpell = GetSpell()
             });
             caster->GetSpellHistory()->RestoreCharge(GetSpellInfo()->ChargeCategoryId);
+
+            // both strikes of this Raging Blow have to be made before the next one is improved
+            if (caster->HasAura(SPELL_WARRIOR_OPPORTUNIST))
+                caster->m_Events.AddEventAtOffset([caster] { CastTriggered(caster, caster, SPELL_WARRIOR_OPPORTUNIST_BUFF); }, 200ms);
         }
     }
 
@@ -1667,8 +3641,15 @@ class spell_warr_rallying_cry : public SpellScript
 
     void HandleScript(SpellEffIndex /*effIndex*/)
     {
+        SpellEffectValue healthPct = GetEffectValue();
+
+        // stronger outside of raids
+        Group const* group = GetCaster()->ToPlayer()->GetGroup();
+        if ((!group || !group->isRaidGroup()) && GetSpellInfo()->GetEffects().size() > EFFECT_1)
+            AddPct(healthPct, GetEffectInfo(EFFECT_1).CalcValue());
+
         CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
-        args.AddSpellMod(SPELLVALUE_BASE_POINT0, SpellEffectValue(GetHitUnit()->CountPctFromMaxHealth(GetEffectValue())));
+        args.AddSpellMod(SPELLVALUE_BASE_POINT0, SpellEffectValue(GetHitUnit()->CountPctFromMaxHealth(healthPct)));
 
         GetCaster()->CastSpell(GetHitUnit(), SPELL_WARRIOR_RALLYING_CRY, args);
     }
@@ -1687,14 +3668,7 @@ class spell_warr_rampaging_ruin : public SpellScript
         return ValidateSpellInfo({ SPELL_WARRIOR_RAMPAGING_RUIN, SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA });
     }
 
-    void HandleSingleTarget(SpellEffIndex effIndex)
-    {
-        Unit const* caster = GetCaster();
-        if (caster->HasAura(SPELL_WARRIOR_RAMPAGING_RUIN) && caster->HasAura(SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA))
-            PreventHitDefaultEffect(effIndex);
-    }
-
-    void HandleCone(SpellEffIndex effIndex)
+    void HandleAreaDamage(SpellEffIndex effIndex)
     {
         Unit const* caster = GetCaster();
         if (!caster->HasAura(SPELL_WARRIOR_RAMPAGING_RUIN) || !caster->HasAura(SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA))
@@ -1703,15 +3677,219 @@ class spell_warr_rampaging_ruin : public SpellScript
 
     void Register() override
     {
-        OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleSingleTarget, EFFECT_1, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleSingleTarget, EFFECT_2, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleSingleTarget, EFFECT_3, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleSingleTarget, EFFECT_4, SPELL_EFFECT_TRIGGER_SPELL);
+        OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
+        OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
+    }
+};
 
-        OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleCone, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleCone, EFFECT_6, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleCone, EFFECT_7, SPELL_EFFECT_TRIGGER_SPELL);
-        OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleCone, EFFECT_8, SPELL_EFFECT_TRIGGER_SPELL);
+// 228920 - Ravager
+class spell_warr_ravager : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RAVAGER_DAMAGE });
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        _enemy = GetTarget()->GetTarget();
+        _position = GetTarget()->GetPosition();
+    }
+
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        Unit* caster = GetTarget();
+
+        // stays with its target and moves on to the nearest enemy when that one is gone
+        Unit* enemy = ObjectAccessor::GetUnit(*caster, _enemy);
+        if (!enemy || !IsValidEnemy(caster, enemy))
+        {
+            enemy = nullptr;
+            std::vector<Unit*> enemies;
+            auto work = [&enemies, caster](Unit* unit)
+            {
+                if (IsValidEnemy(caster, unit) && (unit->IsInCombatWith(caster) || unit->IsThreatenedBy(caster)))
+                    enemies.push_back(unit);
+            };
+            Trinity::UnitWorker worker(caster, work);
+            Cell::VisitAllObjects(caster, worker, ChaseRange);
+
+            if (!enemies.empty())
+                enemy = *std::ranges::min_element(enemies, {}, [this](Unit const* unit) { return unit->GetExactDistSq(_position); });
+        }
+
+        if (enemy)
+        {
+            _enemy = enemy->GetGUID();
+            _position = enemy->GetPosition();
+        }
+
+        RavagerStrike(caster, _position);
+    }
+
+    static bool IsValidEnemy(Unit const* caster, Unit const* enemy)
+    {
+        return enemy->IsAlive() && enemy->IsInMap(caster) && caster->IsWithinDist(enemy, ChaseRange) && caster->IsValidAttackTarget(enemy);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_warr_ravager::HandleApply, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_ravager::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+
+    static constexpr float ChaseRange = 40.0f;
+
+    ObjectGuid _enemy;
+    Position _position;
+};
+
+// 156287 - Ravager
+class spell_warr_ravager_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RAVAGED, SPELL_WARRIOR_RAVAGER_ENERGIZE });
+    }
+
+    void HandleRavaged(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_RAVAGED, GetSpell());
+    }
+
+    void HandleRage() const
+    {
+        Player const* caster = GetCaster()->ToPlayer();
+        if (caster && caster->GetPrimarySpecialization() == ChrSpecialization::WarriorProtection && GetUnitTargetCountForEffect(EFFECT_0) > 0)
+            CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_RAVAGER_ENERGIZE, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_ravager_damage::HandleRavaged, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+        AfterCast += SpellCastFn(spell_warr_ravager_damage::HandleRage);
+    }
+};
+
+// 444775 - Reap the Storm (attached to 845 - Cleave, 201363 - Rampage)
+class spell_warr_reap_the_storm : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_REAP_THE_STORM, EFFECT_3 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_REAP_THE_STORM_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_REAP_THE_STORM, EFFECT_3);
+    }
+
+    void HandleAfterCast() const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_WARRIOR_REAP_THE_STORM);
+        if (!talent || GetUnitTargetCountForEffect(EFFECT_0) < talent->GetEffect(EFFECT_1)->GetAmountAsInt())
+            return;
+
+        SpellEffIndex const chanceIndex = GetSpellInfo()->Id == SPELL_WARRIOR_CLEAVE ? EFFECT_2 : EFFECT_3;
+        if (roll_chance(talent->GetEffect(chanceIndex)->GetAmount()))
+            CastReapTheStorm(GetCaster(), GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_reap_the_storm::HandleAfterCast);
+    }
+};
+
+// 1719 - Recklessness
+class spell_warr_recklessness : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_RAMPAGING_BERSERKER_STACKS_TALENT, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_RECKLESS_ABANDON, SPELL_WARRIOR_BERSERK });
+    }
+
+    void HandleRecklessAbandon(WorldObject*& target) const
+    {
+        if (!GetCaster()->HasAura(SPELL_WARRIOR_RECKLESS_ABANDON))
+            target = nullptr;
+    }
+
+    void HandleBerserk() const
+    {
+        Unit* caster = GetCaster();
+        if (AuraEffect const* berserkStacks = caster->GetAuraEffect(SPELL_WARRIOR_RAMPAGING_BERSERKER_STACKS_TALENT, EFFECT_1))
+            caster->CastSpell(caster, SPELL_WARRIOR_BERSERK, MakeTriggeredArgs(GetSpell())
+                .AddSpellMod(SPELLVALUE_AURA_STACK, berserkStacks->GetAmountAsInt()));
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_10, TARGET_UNIT_CASTER);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_11, TARGET_UNIT_CASTER);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_12, TARGET_UNIT_CASTER);
+        AfterCast += SpellCastFn(spell_warr_recklessness::HandleBerserk);
+    }
+};
+
+class spell_warr_recklessness_aura : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT, EFFECT_1 } });
+    }
+
+    template <SpellEffIndex TalentEffect>
+    void CalculateRampageBonus(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        amount = 0;
+        if (AuraEffect const* talent = GetUnitOwner()->GetAuraEffect(SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT, TalentEffect))
+            amount = talent->GetAmount();
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_recklessness_aura::CalculateRampageBonus<EFFECT_0>, EFFECT_13, SPELL_AURA_ADD_FLAT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_recklessness_aura::CalculateRampageBonus<EFFECT_1>, EFFECT_14, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
+// 772 - Rend
+class spell_warr_rend : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_REND_AURA });
+    }
+
+    void HandleBleed(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_REND_AURA, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_rend::HandleBleed, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 5301 - Revenge Trigger
+class spell_warr_revenge_trigger : public AuraScript
+{
+    bool CheckProc(ProcEventInfo const& eventInfo) const
+    {
+        // auto attacks that hit, or dodged and parried attacks of others
+        if (eventInfo.GetActor() == GetTarget())
+            return (eventInfo.GetHitMask() & (PROC_HIT_NORMAL | PROC_HIT_CRITICAL | PROC_HIT_BLOCK | PROC_HIT_ABSORB)) != 0;
+
+        return (eventInfo.GetHitMask() & (PROC_HIT_DODGE | PROC_HIT_PARRY)) != 0;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_revenge_trigger::CheckProc);
     }
 };
 
@@ -1750,6 +3928,143 @@ class spell_warr_rumbling_earth : public SpellScript
     }
 };
 
+// 29838 - Second Wind
+class spell_warr_second_wind : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH, EFFECT_3 } });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        return damageInfo && (damageInfo->GetDamage() || damageInfo->GetAbsorb());
+    }
+
+    void HandleProc(ProcEventInfo const& /*eventInfo*/)
+    {
+        _lastDamageTaken = GameTime::Now();
+        GetTarget()->RemoveAurasDueToSpell(SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER);
+    }
+
+    void HandlePeriodic(AuraEffect const* aurEff) const
+    {
+        Unit* target = GetTarget();
+        if (!target->IsAlive())
+            return;
+
+        if (GameTime::Now() - _lastDamageTaken >= Milliseconds(aurEff->GetAmountAsInt()) && !target->HasAura(SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER))
+            target->CastSpell(target, SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER, aurEff);
+
+        SpellInfo const* lowHealthInfo = sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH, GetCastDifficulty());
+        SpellEffectValue const healthLimit = lowHealthInfo->GetEffect(EFFECT_1).CalcValue();
+        if (healthLimit <= 0.0 || !target->HealthBelowPct(healthLimit))
+        {
+            target->RemoveAurasDueToSpell(SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH);
+            return;
+        }
+
+        // the closer to death, the higher the healing
+        SpellEffectValue const minHeal = lowHealthInfo->GetEffect(EFFECT_2).CalcValue();
+        SpellEffectValue const maxHeal = lowHealthInfo->GetEffect(EFFECT_3).CalcValue();
+        SpellEffectValue const heal = minHeal + (maxHeal - minHeal) * (1.0 - target->GetHealthPct() / healthLimit);
+
+        if (AuraEffect* lowHealthHeal = target->GetAuraEffect(SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH, EFFECT_0))
+            lowHealthHeal->ChangeAmount(heal);
+        else
+            target->CastSpell(target, SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH, CastSpellExtraArgs(aurEff).AddSpellBP0(heal));
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        GetTarget()->RemoveAurasDueToSpell(SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER);
+        GetTarget()->RemoveAurasDueToSpell(SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_second_wind::CheckProc);
+        OnProc += AuraProcFn(spell_warr_second_wind::HandleProc);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_second_wind::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_second_wind::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+
+    TimePoint _lastDamageTaken = GameTime::Now();
+};
+
+// 458245 - Second Wind
+class spell_warr_second_wind_low_health : public AuraScript
+{
+    static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = -1; // placeholder effects, without this the first hit would remove the aura
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_second_wind_low_health::CalculateAbsorb, EFFECT_4, SPELL_AURA_SCHOOL_ABSORB);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_second_wind_low_health::CalculateAbsorb, EFFECT_5, SPELL_AURA_SCHOOL_ABSORB);
+    }
+};
+
+// 394352 - Shattering Throw
+// 394354 - Wrecking Throw
+class spell_warr_shattering_throw_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_JAVELINEER_SILENCE, SPELL_WARRIOR_JAVELINEER_COOLDOWN });
+    }
+
+    void PreventAbsorbOnlyDamage(SpellEffIndex effIndex)
+    {
+        // this effect only damages absorb shields, see HandleHit
+        PreventHitDefaultEffect(effIndex);
+    }
+
+    void HandleHit(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+
+        float absorbDamage = CalculatePct(float(GetHitDamage()), float(GetEffectInfo(EFFECT_2).CalcValue(caster)));
+        while (absorbDamage > 0.0f)
+        {
+            Unit::AuraEffectList const& absorbs = target->GetAuraEffectsByType(SPELL_AURA_SCHOOL_ABSORB);
+            auto itr = std::ranges::find_if(absorbs, [&](AuraEffect const* absorb)
+            {
+                return absorb->GetAmount() > 0 && (absorb->GetMiscValue() & GetSpellInfo()->SchoolMask);
+            });
+            if (itr == absorbs.end())
+                break;
+
+            AuraEffect* absorb = *itr;
+            float const amount = absorb->GetAmount();
+            if (amount > absorbDamage)
+                absorb->ChangeAmount(amount - absorbDamage);
+            else
+                absorb->GetBase()->Remove(AURA_REMOVE_BY_ENEMY_SPELL);
+
+            absorbDamage -= amount;
+        }
+
+        if (caster->HasAura(SPELL_WARRIOR_JAVELINEER) && !target->GetCharmerOrOwnerPlayerOrPlayerItself() && !target->HasAura(SPELL_WARRIOR_JAVELINEER_COOLDOWN))
+        {
+            CastTriggered(caster, target, SPELL_WARRIOR_JAVELINEER_SILENCE, GetSpell());
+            CastTriggered(caster, target, SPELL_WARRIOR_JAVELINEER_COOLDOWN, GetSpell());
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectLaunchTarget += SpellEffectFn(spell_warr_shattering_throw_damage::PreventAbsorbOnlyDamage, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+        OnEffectHitTarget += SpellEffectFn(spell_warr_shattering_throw_damage::HandleHit, EFFECT_1, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 // 2565 - Shield Block
 class spell_warr_shield_block : public SpellScript
 {
@@ -1774,12 +4089,13 @@ class spell_warr_shield_charge : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_CHARGE_EFFECT });
+        return ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_CHARGE_EFFECT, SPELL_WARRIOR_SHIELD_BLOCK_AURA });
     }
 
     void HandleDummy(SpellEffIndex /*effIndex*/)
     {
         GetCaster()->CastSpell(GetHitUnit(), SPELL_WARRIOR_SHIELD_CHARGE_EFFECT, true);
+        CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_SHIELD_BLOCK_AURA, GetSpell());
     }
 
     void Register() override
@@ -1808,6 +4124,188 @@ class spell_warr_shockwave : public SpellScript
     {
         OnEffectHitTarget += SpellEffectFn(spell_warr_shockwave::HandleStun, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
     }
+};
+
+// 444767 - Slayer's Dominance
+class spell_warr_slayers_dominance : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 }, { SPELL_WARRIOR_IMMINENT_DEMISE, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_SLAYERS_STRIKE, SPELL_WARRIOR_SUDDEN_DEATH_BUFF, SPELL_WARRIOR_CLEAVE });
+    }
+
+    bool CheckProc(ProcEventInfo const& eventInfo) const
+    {
+        Unit* target = GetTarget();
+        Unit const* victim = eventInfo.GetActionTarget();
+        if (!victim || victim == target)
+            return false;
+
+        // Cleave can proc from all targets, everything else only from the primary target
+        if (!eventInfo.GetSpellInfo() || eventInfo.GetSpellInfo()->Id != SPELL_WARRIOR_CLEAVE)
+        {
+            Unit const* primaryTarget = eventInfo.GetProcSpell() ? eventInfo.GetProcSpell()->m_targets.GetUnitTarget() : nullptr;
+            if (!primaryTarget)
+                primaryTarget = GetPrimaryTarget(target);
+
+            if (victim != primaryTarget)
+                return false;
+        }
+
+        Player const* player = target->ToPlayer();
+        bool const isArms = player && player->GetPrimarySpecialization() == ChrSpecialization::WarriorArms;
+        return roll_chance(GetEffect(isArms ? EFFECT_1 : EFFECT_0)->GetAmount());
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo)
+    {
+        PreventDefaultAction();
+
+        Unit* target = GetTarget();
+        CastTriggered(target, eventInfo.GetActionTarget(), SPELL_WARRIOR_SLAYERS_STRIKE);
+
+        if (AuraEffect const* imminentDemise = target->GetAuraEffect(SPELL_WARRIOR_IMMINENT_DEMISE, EFFECT_0))
+        {
+            if (++_strikes >= imminentDemise->GetAmountAsInt())
+            {
+                _strikes = 0;
+                CastTriggered(target, target, SPELL_WARRIOR_SUDDEN_DEATH_BUFF);
+            }
+        }
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_slayers_dominance::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_warr_slayers_dominance::HandleProc, EFFECT_0, SPELL_AURA_PROC_TRIGGER_SPELL);
+    }
+
+    int32 _strikes = 0;
+};
+
+// 456270 - Snap Induction
+class spell_warr_snap_induction : public AuraScript
+{
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        SpellInfo const* spellInfo = eventInfo.GetSpellInfo();
+        return spellInfo && (spellInfo->Id == SPELL_WARRIOR_DEMORALIZING_SHOUT || spellInfo->Id == SPELL_WARRIOR_RECKLESSNESS);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_snap_induction::CheckProc);
+    }
+};
+
+// 1235023 - Spellbreaker
+class spell_warr_spellbreaker : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = -1; // never used up
+    }
+
+    void HandleAbsorb(AuraEffect const* /*aurEff*/, DamageInfo const& dmgInfo, uint32& absorbAmount) const
+    {
+        absorbAmount = 0;
+        if (roll_chance(GetEffectInfo(EFFECT_1).CalcValue()))
+            absorbAmount = CalculatePct(dmgInfo.GetDamage(), GetEffectInfo(EFFECT_2).CalcValue());
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_spellbreaker::CalculateAbsorb, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectAbsorb += AuraEffectAbsorbFn(spell_warr_spellbreaker::HandleAbsorb, EFFECT_0);
+    }
+};
+
+// 1280961 - Stance Mastery
+class spell_warr_stance_mastery : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_BATTLE_STANCE, EFFECT_3 }, { SPELL_WARRIOR_BERSERKER_STANCE, EFFECT_5 } });
+    }
+
+    void RefreshStances(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* target = GetTarget();
+        if (AuraEffect* battleStance = target->GetAuraEffect(SPELL_WARRIOR_BATTLE_STANCE, EFFECT_3))
+            battleStance->RecalculateAmount();
+
+        if (AuraEffect* berserkerStance = target->GetAuraEffect(SPELL_WARRIOR_BERSERKER_STANCE, EFFECT_5))
+            berserkerStance->RecalculateAmount();
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_warr_stance_mastery::RefreshStances, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_stance_mastery::RefreshStances, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 437152 - Steadfast as the Peaks
+class spell_warr_steadfast_as_the_peaks : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_HEAL });
+    }
+
+    void HandleRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/) const
+    {
+        if (GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_EXPIRE && aurEff->GetAmount() > 0)
+            GetTarget()->CastSpell(GetTarget(), SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_HEAL, MakeTriggeredArgs(nullptr)
+                .AddSpellBP0(aurEff->GetAmount()));
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_warr_steadfast_as_the_peaks::HandleRemove, EFFECT_1, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 434970 - Steadfast as the Peaks (attached to 118779 - Victory Rush, 202166 - Impending Victory)
+class spell_warr_steadfast_as_the_peaks_heal : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_BUFF, EFFECT_2 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS);
+    }
+
+    void SaveOverheal()
+    {
+        Unit const* target = GetHitUnit();
+        _overheal = std::max<int64>(int64(GetHitHeal()) - int64(target->GetMaxHealth() - target->GetHealth()), 0);
+    }
+
+    void HandleBuff() const
+    {
+        SpellEffectValue const healthPct = sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_BUFF, GetCastDifficulty())->GetEffect(EFFECT_2).CalcValue();
+        GetCaster()->CastSpell(GetCaster(), SPELL_WARRIOR_STEADFAST_AS_THE_PEAKS_BUFF, MakeTriggeredArgs(GetSpell())
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, healthPct)
+            .AddSpellMod(SPELLVALUE_BASE_POINT1, SpellEffectValue(_overheal)));
+    }
+
+    void Register() override
+    {
+        OnHit += SpellHitFn(spell_warr_steadfast_as_the_peaks_heal::SaveOverheal);
+        AfterHit += SpellHitFn(spell_warr_steadfast_as_the_peaks_heal::HandleBuff);
+    }
+
+    int64 _overheal = 0;
 };
 
 // 107570 - Storm Bolt
@@ -1856,17 +4354,81 @@ class spell_warr_storm_bolts: public SpellScript
     }
 };
 
+// 1299025 - Storm of Blood (attached to 199667 - Whirlwind)
+class spell_warr_storm_of_blood : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_STORM_OF_BLOOD, SPELL_WARRIOR_REND_AURA });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_STORM_OF_BLOOD);
+    }
+
+    void HandleRend(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_REND_AURA, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_storm_of_blood::HandleRend, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 438597 - Storm Shield (attached to 3411 - Intervene)
+class spell_warr_storm_shield : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_STORM_SHIELD, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_STORM_SHIELD_ABSORB });
+    }
+
+    void HandleShield(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* caster = GetCaster();
+        if (AuraEffect const* armorMultiplier = caster->GetAuraEffect(SPELL_WARRIOR_STORM_SHIELD, EFFECT_0))
+            caster->CastSpell(GetHitUnit(), SPELL_WARRIOR_STORM_SHIELD_ABSORB, MakeTriggeredArgs(GetSpell())
+                .AddSpellBP0(armorMultiplier->GetAmount() * caster->GetArmor()));
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_storm_shield::HandleShield, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 275336 - Storm Surge (attached to 107574 - Avatar)
+class spell_warr_storm_surge : public AuraScript
+{
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_WARRIOR_STORM_SURGE))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_storm_surge::CalculateAmount, EFFECT_8, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_storm_surge::CalculateAmount, EFFECT_9, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
 // 384041 - Strategist
 class spell_warr_strategist : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_SLAM, SPELL_WARRIOR_SHIELD_SLAM_MARKER });
+        return ValidateSpellInfo({ SPELL_WARRIOR_SHIELD_SLAM, SPELL_WARRIOR_SHIELD_SLAM_MARKER })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_DEVASTATOR, EFFECT_1 } });
     }
 
-    static bool CheckProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& /*procEvent*/)
+    bool CheckProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*procEvent*/) const
     {
-        return roll_chance(aurEff->GetAmount());
+        return roll_chance(sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_DEVASTATOR, GetCastDifficulty())->GetEffect(EFFECT_1).CalcValue());
     }
 
     void HandleCooldown(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*procEvent*/) const
@@ -1975,6 +4537,84 @@ class spell_warr_sweeping_strikes : public AuraScript
     Unit* _procTarget = nullptr;
 };
 
+// 260708 - Sweeping Strikes
+class spell_warr_sweeping_strikes_aura_stacks : public SpellScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_3 } });
+    }
+
+    void SetStacks() const
+    {
+        // Broad Strokes grants its own number of stacks
+        int32 stacks = GetEffectInfo(EFFECT_3).CalcValueAsInt(GetCaster());
+        if (int32 const* grantedStacks = std::any_cast<int32>(&GetSpell()->m_customArg))
+            stacks = *grantedStacks;
+
+        GetSpell()->SetSpellValue({ SPELLVALUE_AURA_STACK, stacks });
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_sweeping_strikes_aura_stacks::SetStacks);
+    }
+};
+
+/**
+ * 260708 - Sweeping Strikes, attached to the following spells:
+ *
+ * 772 - Rend
+ * 1464 - Slam
+ * 1715 - Hamstring
+ * 7384 - Overpower
+ * 12294 - Mortal Strike
+ * 34428 - Victory Rush
+ * 202168 - Impending Victory
+ * 260798 - Execute
+ * 440884 - Demolish
+ * 440886 - Demolish
+ * 1269383 - Heroic Strike
+ */
+class spell_warr_sweeping_strikes_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_SWEEPING_STRIKES, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_COLLATERAL_DAMAGE, SPELL_WARRIOR_COLLATERAL_DAMAGE_BUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_SWEEPING_STRIKES, EFFECT_1);
+    }
+
+    void CalculateDamage(SpellEffectInfo const& spellEffectInfo, Unit const* victim, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
+    {
+        if (GetUnitTargetIndexForEffect(victim->GetGUID(), spellEffectInfo.EffectIndex) == 0)
+            return;
+
+        if (AuraEffect const* secondaryDamage = GetCaster()->GetAuraEffect(SPELL_WARRIOR_SWEEPING_STRIKES, EFFECT_1))
+            ApplyPct(pctMod, secondaryDamage->GetAmount());
+    }
+
+    void HandleCollateralDamage(SpellEffIndex effIndex) const
+    {
+        if (GetUnitTargetIndexForEffect(GetHitUnit()->GetGUID(), effIndex) != 1)
+            return;
+
+        Unit* caster = GetCaster();
+        if (caster->HasAura(SPELL_WARRIOR_COLLATERAL_DAMAGE))
+            CastTriggered(caster, caster, SPELL_WARRIOR_COLLATERAL_DAMAGE_BUFF, GetSpell());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_warr_sweeping_strikes_damage::CalculateDamage);
+        OnEffectHitTarget += SpellEffectFn(spell_warr_sweeping_strikes_damage::HandleCollateralDamage, EFFECT_FIRST_FOUND, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
 // 184783 - Tactician
 class spell_warr_tactician : public AuraScript
 {
@@ -1993,12 +4633,19 @@ class spell_warr_tactician : public AuraScript
         if (!procSpell->CalcPowerCost(POWER_RAGE, false, eventInfo.GetActor(), SpellSchoolMask(procSpell->SchoolMask)))
             return false;
 
-        return roll_chance(aurEff->GetAmount());
+        SpellEffectValue chance = aurEff->GetAmount();
+        if ((procSpell->Id == SPELL_WARRIOR_SLAM || procSpell->Id == SPELL_WARRIOR_HEROIC_STRIKE) && eventInfo.GetActor()->HasAura(SPELL_WARRIOR_BRUTE_FORCE))
+            chance += 10; // only in the tooltip
+
+        return roll_chance(chance);
     }
 
     static void HandleProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
     {
         Unit* caster = eventInfo.GetActor();
+        if (caster->HasAura(SPELL_WARRIOR_OPPORTUNIST))
+            CastTriggered(caster, caster, SPELL_WARRIOR_OPPORTUNIST_BUFF, eventInfo.GetProcSpell());
+
         SpellInfo const* overpowerInfo = sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_OVERPOWER, DIFFICULTY_NONE);
         caster->GetSpellHistory()->RestoreCharge(overpowerInfo->ChargeCategoryId);
         caster->CastSpell(caster, SPELL_WARRIOR_TACTICIAN_ACTION_BUTTON_GLOW, CastSpellExtraArgsInit{
@@ -2117,18 +4764,19 @@ class spell_warr_thunder_clap : public SpellScript
     }
 };
 
-// 6343 - Thunder Clap (Rend)
-// 435222 - Thunder Blast (Rend)
+// 384277 - Blood and Thunder, 1299025 - Storm of Blood (attached to 6343 - Thunder Clap, 435222 - Thunder Blast)
 class spell_warr_thunder_clap_rend : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_WARRIOR_REND, SPELL_WARRIOR_REND_AURA });
+        return ValidateSpellInfo({ SPELL_WARRIOR_BLOOD_AND_THUNDER, SPELL_WARRIOR_STORM_OF_BLOOD, SPELL_WARRIOR_CRASHING_THUNDER, SPELL_WARRIOR_REND_AURA });
     }
 
     bool Load() override
     {
-        return GetCaster()->HasSpell(SPELL_WARRIOR_REND);
+        Unit const* caster = GetCaster();
+        return caster->HasAura(SPELL_WARRIOR_BLOOD_AND_THUNDER)
+            || (caster->HasAura(SPELL_WARRIOR_STORM_OF_BLOOD) && caster->HasAura(SPELL_WARRIOR_CRASHING_THUNDER));
     }
 
     void HandleRend(SpellEffIndex /*effIndex*/) const
@@ -2142,6 +4790,37 @@ class spell_warr_thunder_clap_rend : public SpellScript
     void Register() override
     {
         OnEffectHitTarget += SpellEffectFn(spell_warr_thunder_clap_rend::HandleRend, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 385840 - Thunderlord (attached to 6343 - Thunder Clap, 435222 - Thunder Blast)
+class spell_warr_thunderlord : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_WARRIOR_THUNDERLORD, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_WARRIOR_DEMORALIZING_SHOUT });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAuraEffect(SPELL_WARRIOR_THUNDERLORD, EFFECT_1);
+    }
+
+    void HandleCooldown() const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_WARRIOR_THUNDERLORD);
+        if (!talent)
+            return;
+
+        int64 const targets = std::min<int64>(GetUnitTargetCountForEffect(EFFECT_0), talent->GetEffect(EFFECT_1)->GetAmountAsInt());
+        if (targets > 0)
+            GetCaster()->GetSpellHistory()->ModifyCooldown(SPELL_WARRIOR_DEMORALIZING_SHOUT, -Milliseconds(targets * talent->GetEffect(EFFECT_0)->GetAmountAsInt()));
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_thunderlord::HandleCooldown);
     }
 };
 
@@ -2170,6 +4849,25 @@ class spell_warr_titanic_rage : public AuraScript
     void Register() override
     {
         OnProc += AuraProcFn(spell_warr_titanic_rage::HandleProc);
+    }
+};
+
+// 385888 - Tough as Nails
+class spell_warr_tough_as_nails : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_TOUGH_AS_NAILS_DAMAGE });
+    }
+
+    void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo) const
+    {
+        CastTriggered(GetTarget(), eventInfo.GetActor(), SPELL_WARRIOR_TOUGH_AS_NAILS_DAMAGE);
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_tough_as_nails::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
     }
 };
 
@@ -2253,6 +4951,20 @@ class spell_warr_unbridled_ferocity : public AuraScript
     }
 };
 
+// 440993 - Veteran Vitality
+class spell_warr_veteran_vitality : public AuraScript
+{
+    bool CheckProc(ProcEventInfo const& /*eventInfo*/) const
+    {
+        return GetTarget()->IsAlive() && GetTarget()->HealthBelowPct(GetEffect(EFFECT_0)->GetAmount());
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_veteran_vitality::CheckProc);
+    }
+};
+
 // 383885 - Vicious Contempt (attached to 23881 - Bloodthirst)
 // 383885 - Vicious Contempt (attached to 335096 - Bloodbath)
 class spell_warr_vicious_contempt : public SpellScript
@@ -2329,6 +5041,105 @@ class spell_warr_victory_rush : public SpellScript
     }
 };
 
+// 386477 - Violent Outburst
+class spell_warr_violent_outburst : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_SEEING_RED, SPELL_WARRIOR_VIOLENT_OUTBURST_BUFF });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        Spell const* procSpell = eventInfo.GetProcSpell();
+        return procSpell && procSpell->GetPowerTypeCostAmount(POWER_RAGE).value_or(0) > 0;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
+    {
+        Unit* target = GetTarget();
+        int32 const threshold = aurEff->GetAmountAsInt();
+        if (threshold <= 0)
+            return;
+
+        _rageSpent += *eventInfo.GetProcSpell()->GetPowerTypeCostAmount(POWER_RAGE) / 10; // power costs are 10x the displayed value
+        if (_rageSpent >= threshold)
+        {
+            _rageSpent -= threshold;
+            target->RemoveAurasDueToSpell(SPELL_WARRIOR_SEEING_RED);
+            target->CastSpell(target, SPELL_WARRIOR_VIOLENT_OUTBURST_BUFF, MakeTriggeredArgs(nullptr));
+        }
+
+        // Seeing Red shows the progress in percent
+        int32 const progress = std::clamp(_rageSpent * 100 / threshold, 0, 99);
+        if (!progress)
+            return;
+
+        if (Aura* seeingRed = target->GetAura(SPELL_WARRIOR_SEEING_RED))
+        {
+            seeingRed->SetStackAmount(progress);
+            seeingRed->RefreshDuration();
+        }
+        else
+            target->CastSpell(target, SPELL_WARRIOR_SEEING_RED, MakeTriggeredArgs(nullptr).AddSpellMod(SPELLVALUE_AURA_STACK, progress));
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_warr_violent_outburst::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_warr_violent_outburst::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+
+    int32 _rageSpent = 0;
+};
+
+// 386478 - Violent Outburst (attached to 23922 - Shield Slam)
+class spell_warr_violent_outburst_shield_slam : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_VIOLENT_OUTBURST_BUFF, SPELL_WARRIOR_IGNORE_PAIN });
+    }
+
+    void CheckBuff()
+    {
+        _hasBuff = GetCaster()->HasAura(SPELL_WARRIOR_VIOLENT_OUTBURST_BUFF);
+    }
+
+    void HandleIgnorePain() const
+    {
+        if (_hasBuff)
+            CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_IGNORE_PAIN, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_violent_outburst_shield_slam::CheckBuff);
+        AfterCast += SpellCastFn(spell_warr_violent_outburst_shield_slam::HandleIgnorePain);
+    }
+
+    bool _hasBuff = false;
+};
+
+// 262231 - War Machine
+class spell_warr_war_machine : public AuraScript
+{
+    template <ChrSpecialization Spec>
+    void CalculateRage(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        Player const* owner = GetUnitOwner()->ToPlayer();
+        if (!owner || owner->GetPrimarySpecialization() != Spec)
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_war_machine::CalculateRage<ChrSpecialization::WarriorArms>, EFFECT_1, SPELL_AURA_ANY);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_war_machine::CalculateRage<ChrSpecialization::WarriorFury>, EFFECT_2, SPELL_AURA_ANY);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_war_machine::CalculateRage<ChrSpecialization::WarriorProtection>, EFFECT_3, SPELL_AURA_ANY);
+    }
+};
+
 // 21977 - Warrior's Wrath
 class spell_warr_warriors_wrath : public SpellScript
 {
@@ -2348,76 +5159,219 @@ class spell_warr_warriors_wrath : public SpellScript
     }
 };
 
+// 1235113 - Whirling Blade
+class spell_warr_whirling_blade : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RAVAGER_DAMAGE })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_RAVAGER, EFFECT_1 } });
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        Unit* caster = GetTarget();
+        int32 const period = sSpellMgr->AssertSpellInfo(SPELL_WARRIOR_RAVAGER, GetCastDifficulty())->GetEffect(EFFECT_1).ApplyAuraPeriod;
+        if (period <= 0)
+            return;
+
+        for (int32 delay = period; delay <= aurEff->GetAmountAsInt(); delay += period)
+        {
+            caster->m_Events.AddEventAtOffset([caster, enemyGuid = eventInfo.GetActionTarget()->GetGUID(), position = eventInfo.GetActionTarget()->GetPosition()]
+            {
+                Unit const* enemy = ObjectAccessor::GetUnit(*caster, enemyGuid);
+                RavagerStrike(caster, enemy ? enemy->GetPosition() : position);
+            }, Milliseconds(delay));
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_warr_whirling_blade::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 447513 - Wrecked
+class spell_warr_wrecked : public AuraScript
+{
+    static void CalculateDamageMods(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount /= 10.0; // see tooltip
+    }
+
+    static void CalculateCritDamage(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
+    {
+        amount = 0; // not mentioned by any current talent
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_wrecked::CalculateDamageMods, EFFECT_0, SPELL_AURA_ANY);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_wrecked::CalculateDamageMods, EFFECT_1, SPELL_AURA_ANY);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_wrecked::CalculateCritDamage, EFFECT_2, SPELL_AURA_ANY);
+    }
+};
+
 void AddSC_warrior_spell_scripts()
 {
+    RegisterAreaTriggerAI(at_warr_champions_spear);
     RegisterSpellScript(spell_warr_anger_management_proc);
+    RegisterSpellScript(spell_warr_armored_to_the_teeth);
     RegisterSpellScript(spell_warr_ashen_juggernaut);
     RegisterSpellScript(spell_warr_avatar);
+    RegisterSpellScript(spell_warr_avatar_of_the_storm);
+    RegisterSpellScript(spell_warr_battle_scarred_veteran);
+    RegisterSpellScript(spell_warr_battle_shout);
+    RegisterSpellScript(spell_warr_battle_stance);
+    RegisterSpellScript(spell_warr_battlelord);
+    RegisterSpellScript(spell_warr_berserker_stance);
+    RegisterSpellScript(spell_warr_bladestorm);
+    RegisterSpellScript(spell_warr_bloodbath);
+    RegisterSpellScript(spell_warr_bloodletting);
     RegisterSpellScript(spell_warr_bloodsurge);
     RegisterSpellScript(spell_warr_bloodthirst);
     RegisterSpellScript(spell_warr_bloodthirst_enrage);
+    RegisterSpellScript(spell_warr_boneshaker);
     RegisterSpellScript(spell_warr_brutal_finish);
     RegisterSpellScript(spell_warr_brutal_vitality);
+    RegisterSpellScript(spell_warr_burst_of_power);
+    RegisterSpellScript(spell_warr_burst_of_power_buff);
+    RegisterSpellScript(spell_warr_capacitance);
+    RegisterSpellScript(spell_warr_carving_blades);
+    RegisterSpellScript(spell_warr_champions_leap);
     RegisterSpellScript(spell_warr_charge);
     RegisterSpellScript(spell_warr_charge_drop_fire_periodic);
     RegisterSpellScript(spell_warr_charge_effect);
+    RegisterSpellScript(spell_warr_charge_slayer);
+    RegisterSpellScript(spell_warr_cleave_rend);
     RegisterSpellScript(spell_warr_cold_steel_hot_blood_bloodthirst);
+    RegisterSpellScript(spell_warr_collateral_damage_whirlwind);
+    RegisterSpellScript(spell_warr_colossal_might);
+    RegisterSpellScript(spell_warr_colossal_might_buff);
     RegisterSpellScript(spell_warr_colossus_smash);
+    RegisterSpellScript(spell_warr_crashing_thunder);
     RegisterSpellScript(spell_warr_critical_thinking);
+    RegisterSpellScript(spell_warr_crushing_combo);
+    RegisterSpellScript(spell_warr_culling_cyclone);
+    RegisterSpellScript(spell_warr_deep_wounds_crit);
+    RegisterSpellScript(spell_warr_defensive_stance);
     RegisterSpellScript(spell_warr_deft_experience);
+    RegisterSpellScript(spell_warr_demolish);
+    RegisterSpellScript(spell_warr_demolish_damage);
+    RegisterSpellScript(spell_warr_devastating_focus);
     RegisterSpellScript(spell_warr_devastator);
+    RegisterSpellScript(spell_warr_dreadnaught);
+    RegisterSpellScript(spell_warr_earthquaker);
     RegisterSpellScript(spell_warr_enrage_proc);
     RegisterSpellScript(spell_warr_execute);
     RegisterSpellScript(spell_warr_execute_damage);
+    RegisterSpellScript(spell_warr_execute_death_drive);
     RegisterSpellScript(spell_warr_execute_refund_rage);
+    RegisterSpellScript(spell_warr_execute_sudden_death);
+    RegisterSpellScript(spell_warr_executioner);
+    RegisterSpellScript(spell_warr_fatality);
+    RegisterSpellScript(spell_warr_fatality_damage);
+    RegisterSpellScript(spell_warr_fearless);
+    RegisterSpellScript(spell_warr_fervor_of_battle);
+    RegisterSpellScript(spell_warr_fervor_of_battle_slam);
+    RegisterSpellScript(spell_warr_fierce_followthrough);
     RegisterSpellScript(spell_warr_frenzied_enrage);
     RegisterSpellScript(spell_warr_frothing_berserker);
     RegisterSpellScript(spell_warr_fueled_by_violence);
+    RegisterSpellScript(spell_warr_ground_current);
+    RegisterSpellScript(spell_warr_hack_and_slash);
+    RegisterSpellScript(spell_warr_heavy_handed);
+    RegisterSpellScript(spell_warr_heavy_repercussions);
     RegisterSpellScript(spell_warr_heroic_leap);
     RegisterSpellScript(spell_warr_heroic_leap_damage);
+    RegisterSpellScript(spell_warr_heroic_strike);
+    RegisterSpellScript(spell_warr_ignore_pain);
     RegisterSpellScript(spell_warr_impending_victory);
+    RegisterSpellScript(spell_warr_impenetrable_wall);
     RegisterSpellScript(spell_warr_improved_whirlwind);
     RegisterSpellScript(spell_warr_improved_whirlwind_cleave);
+    RegisterSpellScript(spell_warr_indomitable);
+    RegisterSpellScript(spell_warr_interpose);
     RegisterSpellScript(spell_warr_intervene);
     RegisterSpellScript(spell_warr_intervene_charge);
     RegisterSpellScript(spell_warr_intimidating_shout);
     RegisterSpellScript(spell_warr_intimidating_shout_menace_knock_back);
+    RegisterSpellScript(spell_warr_into_the_fray);
     RegisterSpellScript(spell_warr_invigorating_fury);
     RegisterSpellScript(spell_warr_item_t10_prot_4p_bonus);
     RegisterSpellScript(spell_warr_keep_your_feet_on_the_ground);
     RegisterSpellScript(spell_warr_kill_or_be_killed);
     RegisterSpellScript(spell_warr_kill_or_be_killed_target);
     RegisterSpellScript(spell_warr_kill_or_be_killed_warrior);
+    RegisterSpellScript(spell_warr_lightning_strike);
+    RegisterSpellScript(spell_warr_lightning_strikes);
+    RegisterSpellScript(spell_warr_mass_execution);
+    RegisterSpellScript(spell_warr_master_of_warfare);
+    RegisterSpellScript(spell_warr_master_of_warfare_buff);
     RegisterSpellScript(spell_warr_meat_cleaver_damage_bonus);
     RegisterSpellScript(spell_warr_meat_cleaver_damage_bonus_thunder_clap);
     RegisterSpellScript(spell_warr_mortal_strike);
+    RegisterSpellScript(spell_warr_odyns_fury);
+    RegisterSpellScript(spell_warr_one_against_many);
     RegisterSpellScript(spell_warr_overpowering_finish);
+    RegisterSpellScript(spell_warr_overwhelmed);
     RegisterSpellScript(spell_warr_pain_and_gain_heal);
+    RegisterSpellScript(spell_warr_phalanx);
+    RegisterSpellScript(spell_warr_phalanx_wave);
     RegisterSpellScript(spell_warr_powerful_enrage);
+    RegisterSpellScript(spell_warr_raging_blow_consume_buffs);
     RegisterSpellScript(spell_warr_raging_blow_cooldown_reset);
     RegisterSpellScript(spell_warr_rallying_cry);
     RegisterSpellScript(spell_warr_rampaging_ruin);
+    RegisterSpellScript(spell_warr_ravager);
+    RegisterSpellScript(spell_warr_ravager_damage);
+    RegisterSpellScript(spell_warr_reap_the_storm);
+    RegisterSpellAndAuraScriptPair(spell_warr_recklessness, spell_warr_recklessness_aura);
+    RegisterSpellScript(spell_warr_rend);
+    RegisterSpellScript(spell_warr_revenge_trigger);
     RegisterSpellScript(spell_warr_rumbling_earth);
+    RegisterSpellScript(spell_warr_second_wind);
+    RegisterSpellScript(spell_warr_second_wind_low_health);
+    RegisterSpellScript(spell_warr_shattering_throw_damage);
     RegisterSpellScript(spell_warr_shield_block);
     RegisterSpellScript(spell_warr_shield_charge);
     RegisterSpellScript(spell_warr_shockwave);
+    RegisterSpellScript(spell_warr_slayers_dominance);
+    RegisterSpellScript(spell_warr_snap_induction);
+    RegisterSpellScript(spell_warr_spellbreaker);
+    RegisterSpellScript(spell_warr_stance_mastery);
+    RegisterSpellScript(spell_warr_steadfast_as_the_peaks);
+    RegisterSpellScript(spell_warr_steadfast_as_the_peaks_heal);
     RegisterSpellScript(spell_warr_storm_bolt);
     RegisterSpellScript(spell_warr_storm_bolts);
+    RegisterSpellScript(spell_warr_storm_of_blood);
+    RegisterSpellScript(spell_warr_storm_shield);
+    RegisterSpellScript(spell_warr_storm_surge);
     RegisterSpellScript(spell_warr_strategist);
     RegisterSpellScript(spell_warr_sudden_death);
     RegisterSpellScript(spell_warr_surge_of_adrenaline);
     RegisterSpellScript(spell_warr_sweeping_strikes);
+    RegisterSpellScript(spell_warr_sweeping_strikes_aura_stacks);
+    RegisterSpellScript(spell_warr_sweeping_strikes_damage);
+    RegisterSpellScript(spell_warr_t3_prot_8p_bonus);
     RegisterSpellScript(spell_warr_tactician);
     RegisterSpellScript(spell_warr_tenderize);
     RegisterSpellAndAuraScriptPair(spell_warr_thunder_blast, spell_warr_thunder_blast_aura);
     RegisterSpellScript(spell_warr_thunder_clap);
     RegisterSpellScript(spell_warr_thunder_clap_rend);
+    RegisterSpellScript(spell_warr_thunderlord);
     RegisterSpellScript(spell_warr_titanic_rage);
+    RegisterSpellScript(spell_warr_tough_as_nails);
     RegisterSpellScript(spell_warr_trauma);
-    RegisterSpellScript(spell_warr_t3_prot_8p_bonus);
     RegisterSpellScript(spell_warr_unbridled_ferocity);
+    RegisterSpellScript(spell_warr_veteran_vitality);
     RegisterSpellScript(spell_warr_vicious_contempt);
     RegisterSpellScript(spell_warr_victorious_state);
     RegisterSpellScript(spell_warr_victory_rush);
+    RegisterSpellScript(spell_warr_violent_outburst);
+    RegisterSpellScript(spell_warr_violent_outburst_shield_slam);
+    RegisterSpellScript(spell_warr_war_machine);
     RegisterSpellScript(spell_warr_warriors_wrath);
+    RegisterSpellScript(spell_warr_whirling_blade);
+    RegisterSpellScript(spell_warr_wrecked);
 }
