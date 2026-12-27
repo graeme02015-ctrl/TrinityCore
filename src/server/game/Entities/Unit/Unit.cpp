@@ -10938,7 +10938,13 @@ void Unit::SetDisplayId(uint32 displayId, bool setNative /*= false*/)
 
     // Set Gender by ModelInfo
     if (CreatureModelInfo const* modelInfo = sObjectMgr->GetCreatureModelInfo(displayId))
-        SetGender(Gender(modelInfo->gender));
+    {
+        // the dracthyr model is shared by both genders, without a gender the client can't find the model of their visage
+        if (IsPlayer() && modelInfo->gender == GENDER_NONE)
+            SetGender(GetNativeGender());
+        else
+            SetGender(Gender(modelInfo->gender));
+    }
 
     CalculateHoverHeight();
 }

@@ -19,7 +19,7 @@
  * Scripts for the racial abilities of dracthyr: Soar, Visage, Chosen Identity and Battle Visage.
  *
  * Forms work like the ones of worgen: the client shows the dracthyr model while Altered Form (97709) is applied
- * and the visage (ChrRaces::UnalteredVisualRaceID) while it is not.
+ * and the visage (ChrRaces::UnalteredVisualRaceID) while it is not. The display id has to match the form.
  */
 
 #include "ScriptMgr.h"
@@ -31,6 +31,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
 #include "SpellScript.h"
+#include <cmath>
 
 enum DracthyrSpells
 {
@@ -51,9 +52,12 @@ enum DracthyrSpells
 
 namespace
 {
-constexpr float SOAR_SKYRIDING_LAUNCH_IMPULSE = 45.0f;  // same as Lift Off (374763)
-constexpr float SOAR_STEADY_LAUNCH_SPEED = 25.0f;
-constexpr Milliseconds SOAR_STEADY_MOUNT_DELAY = 700ms; // still moving up
+constexpr float SOAR_LAUNCH_SPEED = 25.0f;
+constexpr Milliseconds SOAR_MOUNT_DELAY = 500ms;        // still moving up, about 10 yards above ground
+constexpr float SOAR_IMPULSE_FORWARD = 20.0f;
+constexpr float SOAR_IMPULSE_UP = 30.0f;
+constexpr Milliseconds SOAR_IMPULSE_INTERVAL = 300ms;
+constexpr uint32 SOAR_MAX_IMPULSES = 3;
 constexpr Milliseconds SOAR_UPDATE_INTERVAL = 250ms;
 constexpr Milliseconds SOAR_LAUNCH_TIMEOUT = 3s;
 
@@ -67,6 +71,16 @@ bool IsInVisage(Unit const* unit)
     return !unit->HasAura(SPELL_DRACTHYR_ALTERED_FORM);
 }
 
+// Player::InitDisplayIds selects the model that belongs to the current form
+void UpdateFormDisplay(Unit* unit)
+{
+    if (Player* player = unit->ToPlayer(); player && IsDracthyr(player))
+    {
+        player->InitDisplayIds();
+        player->RestoreDisplayId(player->IsMounted());
+    }
+}
+
 void AssumeDracthyrForm(Unit* unit)
 {
     // the regeneration aura is also applied to party members, remove only our own
@@ -75,6 +89,8 @@ void AssumeDracthyrForm(Unit* unit)
     // Basepoints 1 for this aura control whether to trigger transform transition animation or not.
     if (IsInVisage(unit))
         unit->CastSpell(unit, SPELL_DRACTHYR_ALTERED_FORM, CastSpellExtraArgs(TRIGGERED_FULL_MASK).AddSpellMod(SPELLVALUE_BASE_POINT0, 1));
+
+    UpdateFormDisplay(unit);
 }
 
 void AssumeVisage(Unit* unit)
@@ -83,6 +99,8 @@ void AssumeVisage(Unit* unit)
 
     if (!unit->HasAura(SPELL_DRACTHYR_VISAGE_AURA, unit->GetGUID()))
         unit->CastSpell(unit, SPELL_DRACTHYR_VISAGE_AURA, TRIGGERED_FULL_MASK);
+
+    UpdateFormDisplay(unit);
 }
 
 // Dracthyr form can't be left while one of its abilities is in use
@@ -166,6 +184,66 @@ private:
     bool _airborne = false;
     uint32 _groundedUpdates = 0;
     Milliseconds _flightTime = 0ms;
+};
+
+// Mounts the caster in the air and pushes until the client reports that it started skyriding
+// A push sent on the ground is lost if the client did not finish applying the mount yet
+class SoarLaunchEvent : public BasicEvent
+{
+public:
+    explicit SoarLaunchEvent(Player* player) : _player(player) { }
+
+    bool Execute(uint64 /*e_time*/, uint32 /*p_time*/) override
+    {
+        if (!_player->HasAura(SPELL_DRACTHYR_SOAR))
+            return true;
+
+        if (!_mounted)
+        {
+            _mounted = true;
+            if (_player->HasAura(SPELL_DRACTHYR_FLIGHT_STYLE_STEADY))
+            {
+                _player->CastSpell(_player, SPELL_DRACTHYR_SOAR_STEADY_FLIGHT, TRIGGERED_FULL_MASK);
+                return true;
+            }
+
+            _player->CastSpell(_player, SPELL_DRACTHYR_SOAR_SKYRIDING, TRIGGERED_FULL_MASK);
+            if (!_player->HasAura(SPELL_DRACTHYR_SOAR_SKYRIDING))
+                return true;
+
+            // characters without flight training don't get these from the mount aura
+            if (!_player->GetFlightCapabilityID())
+                _player->SetFlightCapabilityID(1, true);
+
+            _player->SetCanFly(true);
+            _player->SetCanAdvFly(true);
+            _player->SetCanDoubleJump(true);
+            if (!_player->HasAura(SPELL_DRACTHYR_SKYRIDING_ENERGY))
+                _player->CastSpell(_player, SPELL_DRACTHYR_SKYRIDING_ENERGY, TRIGGERED_FULL_MASK);
+
+            _player->m_Events.AddEventAtOffset(this, 100ms);
+            return false;
+        }
+
+        if (!_player->HasAura(SPELL_DRACTHYR_SOAR_SKYRIDING))
+            return true;
+
+        if (_impulses && _player->HasUnitMovementFlag(MOVEMENTFLAG_ADV_FLYING))
+            return true;
+
+        float orientation = _player->GetOrientation();
+        _player->AddMoveImpulse(Position(SOAR_IMPULSE_FORWARD * std::cos(orientation), SOAR_IMPULSE_FORWARD * std::sin(orientation), SOAR_IMPULSE_UP));
+        if (++_impulses >= SOAR_MAX_IMPULSES)
+            return true;
+
+        _player->m_Events.AddEventAtOffset(this, SOAR_IMPULSE_INTERVAL);
+        return false;
+    }
+
+private:
+    Player* _player;
+    bool _mounted = false;
+    uint32 _impulses = 0;
 };
 
 // Returns players with Battle Visage to their visage when the draconic spell is finished
@@ -367,38 +445,8 @@ class spell_dracthyr_soar : public SpellScript
         if (!player || !player->HasAura(SPELL_DRACTHYR_SOAR))
             return;
 
-        if (player->HasAura(SPELL_DRACTHYR_FLIGHT_STYLE_STEADY))
-        {
-            // flight has to be enabled in the air, otherwise the caster drops back to the ground
-            player->KnockbackFrom(player->GetPosition(), 0.0f, SOAR_STEADY_LAUNCH_SPEED);
-            player->m_Events.AddEventAtOffset([player]
-            {
-                if (player->HasAura(SPELL_DRACTHYR_SOAR))
-                    player->CastSpell(player, SPELL_DRACTHYR_SOAR_STEADY_FLIGHT, TRIGGERED_FULL_MASK);
-            }, SOAR_STEADY_MOUNT_DELAY);
-            return;
-        }
-
-        player->CastSpell(player, SPELL_DRACTHYR_SOAR_SKYRIDING, TRIGGERED_FULL_MASK);
-        if (!player->HasAura(SPELL_DRACTHYR_SOAR_SKYRIDING))
-            return;
-
-        // characters without flight training don't get these from the mount aura
-        if (!player->GetFlightCapabilityID())
-            player->SetFlightCapabilityID(1, true);
-
-        player->SetCanFly(true);
-        player->SetCanAdvFly(true);
-        player->SetCanDoubleJump(true);
-        if (!player->HasAura(SPELL_DRACTHYR_SKYRIDING_ENERGY))
-            player->CastSpell(player, SPELL_DRACTHYR_SKYRIDING_ENERGY, TRIGGERED_FULL_MASK);
-
-        // let the client enable skyriding before launching
-        player->m_Events.AddEventAtOffset([player]
-        {
-            if (player->HasAura(SPELL_DRACTHYR_SOAR_SKYRIDING))
-                player->AddMoveImpulse(Position(0.0f, 0.0f, SOAR_SKYRIDING_LAUNCH_IMPULSE));
-        }, 100ms);
+        player->KnockbackFrom(player->GetPosition(), 0.0f, SOAR_LAUNCH_SPEED);
+        player->m_Events.AddEventAtOffset(new SoarLaunchEvent(player), SOAR_MOUNT_DELAY);
     }
 
     void Register() override
@@ -446,6 +494,8 @@ public:
         player->RemoveAurasDueToSpell(SPELL_DRACTHYR_OLD_FLIGHT);
         player->RemoveAurasDueToSpell(SPELL_DRACTHYR_OLD_FLIGHT_SPEED);
         UpdateVisageAura(player);
+        // auras are loaded after the display id
+        UpdateFormDisplay(player);
     }
 
     void OnMapChanged(Player* player) override

@@ -23652,7 +23652,15 @@ void Player::InitDataForForm(bool reapplyMods)
 
 void Player::InitDisplayIds()
 {
-    ChrModelEntry const* model = sDB2Manager.GetChrModel(GetRace(), GetNativeGender());
+    uint8 race = GetRace();
+
+    // dracthyr are in their visage while Altered Form is not applied
+    if ((race == RACE_DRACTHYR_ALLIANCE || race == RACE_DRACTHYR_HORDE) && !HasAuraType(SPELL_AURA_WORGEN_ALTERED_FORM))
+        if (ChrRacesEntry const* raceEntry = sChrRacesStore.LookupEntry(race))
+            if (raceEntry->UnalteredVisualRaceID > 0)
+                race = raceEntry->UnalteredVisualRaceID;
+
+    ChrModelEntry const* model = sDB2Manager.GetChrModel(race, GetNativeGender());
     if (!model)
     {
         TC_LOG_ERROR("entities.player", "Player::InitDisplayIds: Player '{}' ({}) has incorrect race/gender pair. Can't init display ids.", GetName(), GetGUID().ToString());
