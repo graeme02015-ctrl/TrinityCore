@@ -2899,7 +2899,8 @@ void AuraEffect::HandleAuraMounted(AuraApplication const* aurApp, uint8 mode, bo
         // Clear all flight flags on dismount
         target->SetCanFly(false);
         target->SetCanAdvFly(false);
-        target->SetCanDoubleJump(false);
+        // Demon Hunters can double jump without a mount
+        target->SetCanDoubleJump(target->HasAura(SPELL_DH_DOUBLE_JUMP));
         target->SetFlightCapabilityID(0, true);
         // Remove Vigor aura on dismount
         target->RemoveAura(372773);
