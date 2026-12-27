@@ -1724,7 +1724,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
         AuraEffectList const& resIgnoreAuras = attacker->GetAuraEffectsByType(SPELL_AURA_MOD_IGNORE_TARGET_RESIST);
         for (AuraEffect const* aurEff : resIgnoreAuras)
         {
-            if (aurEff->GetMiscValue() & SPELL_SCHOOL_MASK_NORMAL && aurEff->IsAffectingSpell(spellInfo))
+            if (aurEff->GetAmount() > 0 && aurEff->GetMiscValue() & SPELL_SCHOOL_MASK_NORMAL && aurEff->IsAffectingSpell(spellInfo))
                 armor = std::floor(AddPct(armor, -aurEff->GetAmount()));
         }
 
@@ -7104,6 +7104,12 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
                 return aurEff->GetCasterGUID() == caster->GetGUID() && aurEff->IsAffectingSpell(spellProto);
             });
 
+            // Negative amounts reduce the damage the affected unit deals to the caster of the aura
+            TakenTotalMod *= caster->GetTotalAuraMultiplier(SPELL_AURA_MOD_IGNORE_TARGET_RESIST, [this, spellProto](AuraEffect const* aurEff) -> bool
+            {
+                return aurEff->GetAmount() < 0 && aurEff->GetCasterGUID() == GetGUID() && (aurEff->GetMiscValue() & spellProto->GetSchoolMask());
+            });
+
             TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER_BY_LABEL, [caster, spellProto](AuraEffect const* aurEff) -> bool
             {
                 return aurEff->GetCasterGUID() == caster->GetGUID() && spellProto->HasLabel(aurEff->GetMiscValue());
@@ -7126,7 +7132,7 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
         Unit::AuraEffectList const& casterIgnoreResist = caster->GetAuraEffectsByType(SPELL_AURA_MOD_IGNORE_TARGET_RESIST);
         for (AuraEffect const* aurEff : casterIgnoreResist)
         {
-            if (!(aurEff->GetMiscValue() & spellProto->GetSchoolMask()))
+            if (aurEff->GetAmount() < 0 || !(aurEff->GetMiscValue() & spellProto->GetSchoolMask()))
                 continue;
 
             AddPct(damageReduction, -aurEff->GetAmount());
@@ -8267,6 +8273,13 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
         });
     }
 
+    // Negative amounts reduce the damage the affected unit deals to the caster of the aura
+    TakenTotalMod *= attacker->GetTotalAuraMultiplier(SPELL_AURA_MOD_IGNORE_TARGET_RESIST, [this, spellProto, damageSchoolMask](AuraEffect const* aurEff) -> bool
+    {
+        return aurEff->GetAmount() < 0 && aurEff->GetCasterGUID() == GetGUID()
+            && (aurEff->GetMiscValue() & (spellProto ? spellProto->GetSchoolMask() : damageSchoolMask));
+    });
+
     if (AuraEffect const* cheatDeath = GetAuraEffect(45182, EFFECT_0))
         AddPct(TakenTotalMod, cheatDeath->GetAmount());
 
@@ -8292,7 +8305,7 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
         Unit::AuraEffectList const& casterIgnoreResist = attacker->GetAuraEffectsByType(SPELL_AURA_MOD_IGNORE_TARGET_RESIST);
         for (AuraEffect const* aurEff : casterIgnoreResist)
         {
-            if (!(aurEff->GetMiscValue() & attackSchoolMask))
+            if (aurEff->GetAmount() < 0 || !(aurEff->GetMiscValue() & attackSchoolMask))
                 continue;
 
             AddPct(damageReduction, -aurEff->GetAmount());
