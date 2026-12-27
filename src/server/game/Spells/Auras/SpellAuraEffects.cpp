@@ -851,7 +851,14 @@ SpellEffectValue AuraEffect::CalculateAmount(Unit* caster)
             amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
             {
                 if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
-                    val += aurEff->GetEstimatedAmount().value_or(aurEff->GetAmount()) * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
+                {
+                    // Residual damage (part of another hit) must roll over without damage done bonuses
+                    // They are applied again on every tick and would multiply the damage with each refresh
+                    SpellEffectValue previousAmount = GetSpellInfo()->HasAttribute(SPELL_ATTR6_IGNORE_CASTER_DAMAGE_MODIFIERS)
+                        ? aurEff->GetAmount()
+                        : aurEff->GetEstimatedAmount().value_or(aurEff->GetAmount());
+                    val += previousAmount * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
+                }
                 return val;
             });
         }
