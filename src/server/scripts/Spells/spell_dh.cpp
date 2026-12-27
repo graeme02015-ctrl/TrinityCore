@@ -4704,6 +4704,13 @@ class spell_dh_voidfall_builder : public SpellScript
     }
 };
 
+// Passed from Soul Cleave and Spirit Bomb to their damage spells
+struct SoulCleaveArgs
+{
+    SpellEffectValue DamageBonus = 0;   // from consumed Soul Fragments
+    ObjectGuid PrimaryTarget;           // the damage spells don't have a unit target of their own, the core removes it
+};
+
 // 228478 - Soul Cleave
 // 1225826 - Eradicate
 // 1226019 - Reap
@@ -4718,7 +4725,11 @@ class spell_dh_voidfall_spender : public SpellScript
 
     void HandleAfterCast() const
     {
-        if (Unit* target = GetExplTargetUnit())
+        Unit* target = GetExplTargetUnit();
+        if (SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg))
+            target = ObjectAccessor::GetUnit(*GetCaster(), args->PrimaryTarget);
+
+        if (target)
             Annihilator::SpendVoidfall(GetCaster(), target);
     }
 
@@ -5417,12 +5428,6 @@ class spell_dh_vengeance_shatter_soul : public SpellScript
     }
 };
 
-// Damage bonus from consumed Soul Fragments, passed from Soul Cleave and Spirit Bomb to their damage spells
-struct SoulCleaveArgs
-{
-    SpellEffectValue DamageBonus = 0;
-};
-
 // 228477 - Soul Cleave
 class spell_dh_soul_cleave : public SpellScript
 {
@@ -5459,7 +5464,7 @@ class spell_dh_soul_cleave : public SpellScript
             caster->CastSpell(target, SPELL_DH_SOUL_CLEAVE_DMG, CastSpellExtraArgsInit{
                 .TriggerFlags = TRIGGERED_FULL_MASK,
                 .OriginalCastId = castId,
-                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus }
+                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus, .PrimaryTarget = targetGuid }
             });
         }, Milliseconds(GetEffectInfo(EFFECT_1).MiscValue));
     }
@@ -5480,10 +5485,13 @@ class spell_dh_soul_cleave_damage : public SpellScript
 {
     void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* victim, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
     {
-        if (SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg))
-            AddPct(pctMod, args->DamageBonus);
+        SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg);
+        if (!args)
+            return;
 
-        if (victim == GetExplTargetUnit())
+        AddPct(pctMod, args->DamageBonus);
+
+        if (victim->GetGUID() == args->PrimaryTarget)
             if (AuraEffect const* focusedCleave = GetCaster()->GetAuraEffect(SPELL_DH_FOCUSED_CLEAVE_TALENT, EFFECT_0))
                 AddPct(pctMod, focusedCleave->GetAmount());
     }
@@ -5537,7 +5545,7 @@ class spell_dh_spirit_bomb : public SpellScript
             caster->CastSpell(caster, SPELL_DH_SPIRIT_BOMB_EXPLOSION, CastSpellExtraArgsInit{
                 .TriggerFlags = TRIGGERED_FULL_MASK,
                 .OriginalCastId = castId,
-                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus }
+                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus, .PrimaryTarget = ObjectGuid::Empty }
             });
         }, 1s);
     }
