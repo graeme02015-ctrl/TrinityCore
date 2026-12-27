@@ -1770,6 +1770,55 @@ class spell_dh_fel_flame_fortification : public AuraScript
     }
 };
 
+// 195072 - Fel Rush
+class spell_dh_fel_rush_havoc : public SpellScript
+{
+    static constexpr float DamageLength = 23.0f; // radius of 192611, further than the dash itself
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_FEL_RUSH_DMG, SPELL_DH_FEL_RUSH_GROUND, SPELL_DH_FEL_RUSH_WATER_AIR, SPELL_DH_GLIDE });
+    }
+
+    SpellCastResult CheckCast()
+    {
+        if (GetCaster()->HasUnitState(UNIT_STATE_ROOT))
+            return SPELL_FAILED_ROOTED;
+
+        return SPELL_CAST_OK;
+    }
+
+    // Before the dash starts, the position of the player is only updated rarely while dashing
+    void HandleDamage() const
+    {
+        Unit* caster = GetCaster();
+        caster->CastSpell(caster->GetPositionWithOffset({ DamageLength, 0.0f, 0.0f, 0.0f }), SPELL_DH_FEL_RUSH_DMG, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void HandleDash() const
+    {
+        Unit* caster = GetCaster();
+
+        // Only the air version turns off gravity
+        bool isInAirOrWater = caster->IsFalling() || caster->IsInWater() || caster->HasAura(SPELL_DH_GLIDE);
+        caster->RemoveAurasDueToSpell(SPELL_DH_GLIDE);
+        caster->CastSpell(caster, isInAirOrWater ? SPELL_DH_FEL_RUSH_WATER_AIR : SPELL_DH_FEL_RUSH_GROUND, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD | TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_dh_fel_rush_havoc::CheckCast);
+        OnCast += SpellCastFn(spell_dh_fel_rush_havoc::HandleDamage);
+        AfterCast += SpellCastFn(spell_dh_fel_rush_havoc::HandleDash);
+    }
+};
+
 // 232893 - Felblade
 class spell_dh_felblade : public SpellScript
 {
@@ -5741,7 +5790,11 @@ namespace HavocTalents
         if (Aura const* previous = caster->GetAura(spellId))
             remaining = std::max(previous->GetDuration(), 0);
 
-        caster->CastSpell(caster, spellId, CastSpellExtraArgsInit{ .TriggerFlags = TriggerFlags, .TriggeringSpell = triggeringSpell });
+        // Fel Rush disables casting other spells while dashing
+        caster->CastSpell(caster, spellId, CastSpellExtraArgsInit{
+            .TriggerFlags = TriggerFlags | TRIGGERED_IGNORE_CASTER_AURASTATE,
+            .TriggeringSpell = triggeringSpell
+        });
 
         if (!remaining)
             return;
@@ -6590,6 +6643,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_feast_of_souls_devourer);
     RegisterSpellScript(spell_dh_fel_devastation);
     RegisterSpellScript(spell_dh_fel_flame_fortification);
+    RegisterSpellScript(spell_dh_fel_rush_havoc);
     RegisterSpellScript(spell_dh_felblade);
     RegisterSpellScript(spell_dh_felblade_charge);
     RegisterSpellScript(spell_dh_felblade_cooldown_reset_proc);
