@@ -2770,6 +2770,50 @@ void AuraEffect::HandleAuraAllowTalentSwapping(AuraApplication const* aurApp, ui
 /***       MOVEMENT       ***/
 /****************************/
 
+enum SkyridingSpells
+{
+    SPELL_SKYRIDING_SURGE_FORWARD   = 372608,
+    SPELL_SKYRIDING_SKYWARD_ASCENT  = 372610,
+    SPELL_SKYRIDING_WHIRLING_SURGE  = 361584,
+    SPELL_SKYRIDING_MOUNT           = 406095    // switches the client to the skyriding action bar
+};
+
+// Puts the skyriding abilities on the skyriding action bar (bonus bar 5) unless the player already placed one of them there
+static void FillSkyridingActionBar(Player* player)
+{
+    static constexpr uint16 FirstButton = 120;
+    static constexpr uint16 LastButton = 131;
+    static constexpr std::array<uint32, 3> Abilities = { SPELL_SKYRIDING_SURGE_FORWARD, SPELL_SKYRIDING_SKYWARD_ASCENT, SPELL_SKYRIDING_WHIRLING_SURGE };
+
+    if (!player->IsInWorld())
+        return;
+
+    for (uint16 button = FirstButton; button <= LastButton; ++button)
+        if (ActionButton const* actionButton = player->GetActionButton(button))
+            if (actionButton->GetType() == ACTION_BUTTON_SPELL && std::ranges::contains(Abilities, actionButton->GetAction()))
+                return;
+
+    bool changed = false;
+    uint16 button = FirstButton;
+    for (uint32 spellId : Abilities)
+    {
+        if (!player->HasSpell(spellId))
+            continue;
+
+        while (button <= LastButton && player->GetActionButton(button))
+            ++button;
+
+        if (button > LastButton)
+            break;
+
+        if (player->AddActionButton(button, spellId, ACTION_BUTTON_SPELL))
+            changed = true;
+    }
+
+    if (changed)
+        player->SendActionButtons(1);
+}
+
 void AuraEffect::HandleAuraMounted(AuraApplication const* aurApp, uint8 mode, bool apply) const
 {
     if (!(mode & AURA_EFFECT_HANDLE_CHANGE_AMOUNT_SEND_FOR_CLIENT_MASK))
@@ -2871,6 +2915,10 @@ void AuraEffect::HandleAuraMounted(AuraApplication const* aurApp, uint8 mode, bo
                         // Cast Vigor aura - required by CasterAuraSpell check for active abilities
                         if (!player->HasAura(372773))
                             player->CastSpell(player, 372773, true);
+                        // Not every mount capability includes the skyriding action bar
+                        if (!player->HasAuraType(SPELL_AURA_BONUS_ACTION_BAR))
+                            player->CastSpell(player, SPELL_SKYRIDING_MOUNT, this);
+                        FillSkyridingActionBar(player);
                     }
                 }
             }
@@ -2902,7 +2950,8 @@ void AuraEffect::HandleAuraMounted(AuraApplication const* aurApp, uint8 mode, bo
         // Demon Hunters can double jump without a mount
         target->SetCanDoubleJump(target->HasAura(SPELL_DH_DOUBLE_JUMP));
         target->SetFlightCapabilityID(0, true);
-        // Remove Vigor aura on dismount
+        // Remove Vigor aura and the skyriding action bar on dismount
+        target->RemoveAurasDueToSpell(SPELL_SKYRIDING_MOUNT);
         target->RemoveAura(372773);
     }
 }

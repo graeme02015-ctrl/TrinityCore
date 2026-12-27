@@ -19,6 +19,7 @@ enum AdvancedFlyingSpells
     SPELL_SKYRIDING_BASICS      = 376777,
     SPELL_SWITCH_FLIGHT_STYLE   = 436854,
     SPELL_VIGOR                 = 372773,
+    SPELL_SKYRIDING_MOUNT       = 406095,
     SPELL_LIFT_OFF_1            = 374763,
     SPELL_LIFT_OFF_2            = 372610,
     SPELL_LIFT_OFF_3            = 386451,
@@ -48,6 +49,8 @@ class spell_switch_flight : public SpellScript
             caster->RemoveAura(SPELL_VIGOR);
             if (caster->IsMounted())
             {
+                caster->UpdateMountCapability();
+                caster->RemoveAurasDueToSpell(SPELL_SKYRIDING_MOUNT);
                 caster->SetCanAdvFly(false);
                 caster->SetCanDoubleJump(false);
             }
@@ -59,6 +62,9 @@ class spell_switch_flight : public SpellScript
                 caster->CastSpell(caster, SPELL_VIGOR, true);
             if (caster->IsMounted())
             {
+                caster->UpdateMountCapability();
+                if (!caster->HasAuraType(SPELL_AURA_BONUS_ACTION_BAR))
+                    caster->CastSpell(caster, SPELL_SKYRIDING_MOUNT, true);
                 caster->SetCanAdvFly(true);
                 caster->SetCanDoubleJump(true);
                 caster->SetFlightCapabilityID(1, true);
