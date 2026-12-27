@@ -23,9 +23,11 @@
 
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
+#include "CellImpl.h"
 #include "Containers.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "GridNotifiersImpl.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
@@ -350,6 +352,12 @@ struct spell_dh_shattered_souls_base_lesser
     }
 };
 
+static bool IsVengeanceDemonHunter(Unit const* unit)
+{
+    Player const* player = unit->ToPlayer();
+    return player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterVengeance;
+}
+
 // 206416 - First Blood
 class spell_dh_first_blood : public AuraScript
 {
@@ -393,6 +401,41 @@ class spell_dh_army_unto_oneself : public SpellScript
     }
 };
 
+// Every kind of Soul Fragment, lets abilities consume them from a distance
+struct at_dh_shattered_souls_base : public AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    virtual void Consume(Unit* unit) = 0;
+
+    static bool HasFragmentInRange(Unit const* owner, float range)
+    {
+        return std::ranges::any_of(owner->GetAreaTriggers([](AreaTrigger const*) { return true; }), [=](AreaTrigger* areaTrigger)
+        {
+            return dynamic_cast<at_dh_shattered_souls_base*>(areaTrigger->AI()) && !areaTrigger->IsRemoved() && areaTrigger->IsWithinDist(owner, range);
+        });
+    }
+
+    // Consumes up to maxCount fragments, oldest first. Returns the number of consumed fragments
+    static int32 ConsumeFragments(Unit* owner, int32 maxCount, float range)
+    {
+        int32 consumed = 0;
+        for (AreaTrigger* areaTrigger : owner->GetAreaTriggers([](AreaTrigger const*) { return true; }))
+        {
+            if (consumed >= maxCount)
+                break;
+
+            at_dh_shattered_souls_base* fragment = dynamic_cast<at_dh_shattered_souls_base*>(areaTrigger->AI());
+            if (!fragment || areaTrigger->IsRemoved() || !areaTrigger->IsWithinDist(owner, range))
+                continue;
+
+            fragment->Consume(owner);
+            ++consumed;
+        }
+        return consumed;
+    }
+};
+
 // 188499 - Blade Dance
 // 210152 - Death Sweep
 class spell_dh_blade_dance : public SpellScript
@@ -432,8 +475,16 @@ class spell_dh_blade_dance : public SpellScript
             script->SetFirstTarget(firstTargetGUID);
     }
 
+    // Custom: the blades also collect every Soul Fragment they can reach. Not part of the original spell, gives no damage
+    void CollectSoulFragments() const
+    {
+        Unit* caster = GetCaster();
+        at_dh_shattered_souls_base::ConsumeFragments(caster, std::numeric_limits<int32>::max(), GetEffectInfo(EFFECT_0).CalcRadius(caster).Max);
+    }
+
     void Register() override
     {
+        OnCast += SpellCastFn(spell_dh_blade_dance::CollectSoulFragments);
         OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_dh_blade_dance::DecideFirstTarget, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
     }
 };
@@ -3134,33 +3185,6 @@ private:
     uint32 _triggeredSpellIdDemon;
 };
 
-// Every kind of Soul Fragment, lets abilities consume them from a distance
-struct at_dh_shattered_souls_base : public AreaTriggerAI
-{
-    using AreaTriggerAI::AreaTriggerAI;
-
-    virtual void Consume(Unit* unit) = 0;
-
-    // Consumes up to maxCount fragments, oldest first. Returns the number of consumed fragments
-    static int32 ConsumeFragments(Unit* owner, int32 maxCount, float range)
-    {
-        int32 consumed = 0;
-        for (AreaTrigger* areaTrigger : owner->GetAreaTriggers([](AreaTrigger const*) { return true; }))
-        {
-            if (consumed >= maxCount)
-                break;
-
-            at_dh_shattered_souls_base* fragment = dynamic_cast<at_dh_shattered_souls_base*>(areaTrigger->AI());
-            if (!fragment || areaTrigger->IsRemoved() || !areaTrigger->IsWithinDist(owner, range))
-                continue;
-
-            fragment->Consume(owner);
-            ++consumed;
-        }
-        return consumed;
-    }
-};
-
 // 209693 - Shattered Souls, 209788 - Shattered Souls and 1223412 - Soul Fragment
 // Id - 3680, 6659 and 36671
 template<uint32 SpellId>
@@ -4009,14 +4033,16 @@ namespace DevourerSouls
 }
 
 /*
- * Annihilator hero talents (Devourer side).
+ * Annihilator hero talents (Devourer and Vengeance).
  * Based on Teddy's old "DH fixes" custom scripts ("Stefal WoW Project"), reworked
  * against 12.1.7.71586 spell data: Voidfall is built with 1256301 and, once it
- * has 3 stacks, spent with 1256302 by Reap, Cull and Eradicate.
+ * has 3 stacks, spent with 1256302 by Reap, Cull and Eradicate. Vengeance builds
+ * it with Fracture and spends it with Soul Cleave (and Spirit Bomb with Meteoric Fall).
  */
 enum DemonHunterAnnihilatorSpells
 {
     SPELL_DH_CATASTROPHE_DOT_DEVOURER              = 1256676,
+    SPELL_DH_CATASTROPHE_DOT_VENGEANCE             = 1256667,
     SPELL_DH_CATASTROPHE_TALENT                    = 1253769,
     SPELL_DH_DARK_MATTER_BUFF                      = 1256308,
     SPELL_DH_DARK_MATTER_TALENT                    = 1256307,
@@ -4027,14 +4053,18 @@ enum DemonHunterAnnihilatorSpells
     SPELL_DH_FINAL_HOUR_TALENT                     = 1253805,
     SPELL_DH_MASS_ACCELERATION_TALENT              = 1256295,
     SPELL_DH_METEOR_SHOWER_DEVOURER                = 1264126,
+    SPELL_DH_METEOR_SHOWER_VENGEANCE               = 1264128,
     SPELL_DH_METEORIC_FALL_TALENT                  = 1253391,
     SPELL_DH_METEORIC_RISE_TALENT                  = 1253377,
     SPELL_DH_OTHERWORLDLY_FOCUS_TALENT             = 1253817,
+    SPELL_DH_SPIRIT_BOMB                           = 247454,
     SPELL_DH_VOIDFALL_BUILDING                     = 1256301,
     SPELL_DH_VOIDFALL_METEOR_DEVOURER              = 1256304,
+    SPELL_DH_VOIDFALL_METEOR_VENGEANCE             = 1256303,
     SPELL_DH_VOIDFALL_SPENDING                     = 1256302,
     SPELL_DH_VOIDFALL_TALENT                       = 1253304,
     SPELL_DH_WORLD_KILLER_METEOR_DEVOURER          = 1256618,
+    SPELL_DH_WORLD_KILLER_METEOR_VENGEANCE         = 1256616,
     SPELL_DH_WORLD_KILLER_TALENT                   = 1256353
 };
 
@@ -4057,12 +4087,15 @@ namespace Annihilator
     // Drops meteors on the target, each one after the previous has landed if staggered
     void FireMeteors(Unit* caster, Unit* target, int32 count, bool lastIsWorldKiller, bool staggered)
     {
+        bool vengeance = IsVengeanceDemonHunter(caster);
+        uint32 voidfallMeteor = vengeance ? SPELL_DH_VOIDFALL_METEOR_VENGEANCE : SPELL_DH_VOIDFALL_METEOR_DEVOURER;
+        uint32 worldKiller = vengeance ? SPELL_DH_WORLD_KILLER_METEOR_VENGEANCE : SPELL_DH_WORLD_KILLER_METEOR_DEVOURER;
         Milliseconds interval = staggered
-            ? Milliseconds(int64(sSpellMgr->AssertSpellInfo(SPELL_DH_VOIDFALL_METEOR_DEVOURER, DIFFICULTY_NONE)->Speed * 1000.0f)) : 0ms;
+            ? Milliseconds(int64(sSpellMgr->AssertSpellInfo(voidfallMeteor, DIFFICULTY_NONE)->Speed * 1000.0f)) : 0ms;
 
         for (int32 i = 0; i < count; ++i)
         {
-            uint32 meteor = lastIsWorldKiller && i == count - 1 ? SPELL_DH_WORLD_KILLER_METEOR_DEVOURER : SPELL_DH_VOIDFALL_METEOR_DEVOURER;
+            uint32 meteor = lastIsWorldKiller && i == count - 1 ? worldKiller : voidfallMeteor;
             if (!i || !staggered)
             {
                 caster->CastSpell(target, meteor, DevourerSouls::TriggerFlags);
@@ -4077,7 +4110,7 @@ namespace Annihilator
         }
     }
 
-    // Reap, Cull and Eradicate: one meteor per cast, or all of them at once with Meteoric Fall.
+    // Reap, Cull, Eradicate and Soul Cleave: one meteor per cast, or all of them at once with Meteoric Fall.
     // The meteor that uses up the last stack is World Killer.
     void SpendVoidfall(Unit* caster, Unit* target)
     {
@@ -4100,14 +4133,17 @@ namespace Annihilator
         if (AuraEffect const* massAcceleration = unit->GetAuraEffect(SPELL_DH_MASS_ACCELERATION_TALENT, EFFECT_0))
         {
             AddBuildingStacks(unit, massAcceleration->GetAmountAsInt());
-            unit->GetSpellHistory()->RestoreCharge(sSpellMgr->AssertSpellInfo(SPELL_DH_DEVOURER_REAP, DIFFICULTY_NONE)->ChargeCategoryId);
+            if (IsVengeanceDemonHunter(unit))
+                unit->GetSpellHistory()->ResetCooldown(SPELL_DH_SPIRIT_BOMB, true);
+            else
+                unit->GetSpellHistory()->RestoreCharge(sSpellMgr->AssertSpellInfo(SPELL_DH_DEVOURER_REAP, DIFFICULTY_NONE)->ChargeCategoryId);
         }
 
         if (unit->HasAura(SPELL_DH_DARK_MATTER_TALENT))
             unit->CastSpell(unit, SPELL_DH_DARK_MATTER_BUFF, DevourerSouls::TriggerFlags);
     }
 
-    // The first Collapsing Star after entering Void Metamorphosis calls down 12 meteors over 6 sec
+    // The first Collapsing Star or Spirit Bomb after entering demon form calls down 12 meteors over 6 sec
     void TryMeteorShower(Unit* caster, Unit* target)
     {
         AuraEffect const* darkMatter = caster->GetAuraEffect(SPELL_DH_DARK_MATTER_TALENT, EFFECT_0);
@@ -4118,15 +4154,16 @@ namespace Annihilator
 
         // Scattered, but always close enough for the 6 yd explosion to reach the center
         static constexpr float Scatter = 5.0f;
+        uint32 meteorShower = IsVengeanceDemonHunter(caster) ? SPELL_DH_METEOR_SHOWER_VENGEANCE : SPELL_DH_METEOR_SHOWER_DEVOURER;
         Position center = target->GetPosition();
         for (int32 i = 0; i < darkMatter->GetAmountAsInt(); ++i)
         {
             float angle = frand(0.0f, float(2 * M_PI));
             float dist = frand(0.0f, Scatter);
             Position dest(center.GetPositionX() + dist * std::cos(angle), center.GetPositionY() + dist * std::sin(angle), center.GetPositionZ());
-            caster->m_Events.AddEventAtOffset([caster, dest]()
+            caster->m_Events.AddEventAtOffset([caster, dest, meteorShower]()
             {
-                caster->CastSpell(dest, SPELL_DH_METEOR_SHOWER_DEVOURER, DevourerSouls::TriggerFlags);
+                caster->CastSpell(dest, meteorShower, DevourerSouls::TriggerFlags);
             }, 500ms * i);
         }
     }
@@ -4633,6 +4670,7 @@ class spell_dh_midnight_crit_scaling : public AuraScript
     }
 };
 
+// 263642 - Fracture
 // 473662 - Consume
 // 1217610 - Devour
 class spell_dh_voidfall_builder : public SpellScript
@@ -4666,6 +4704,7 @@ class spell_dh_voidfall_builder : public SpellScript
     }
 };
 
+// 228478 - Soul Cleave
 // 1225826 - Eradicate
 // 1226019 - Reap
 // 1245453 - Cull
@@ -4673,7 +4712,8 @@ class spell_dh_voidfall_spender : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_SPENDING, SPELL_DH_VOIDFALL_METEOR_DEVOURER, SPELL_DH_WORLD_KILLER_METEOR_DEVOURER, SPELL_DH_FINAL_HOUR_BUFF });
+        return ValidateSpellInfo({ SPELL_DH_VOIDFALL_SPENDING, SPELL_DH_VOIDFALL_METEOR_DEVOURER, SPELL_DH_WORLD_KILLER_METEOR_DEVOURER,
+            SPELL_DH_VOIDFALL_METEOR_VENGEANCE, SPELL_DH_WORLD_KILLER_METEOR_VENGEANCE, SPELL_DH_FINAL_HOUR_BUFF });
     }
 
     void HandleAfterCast() const
@@ -4718,12 +4758,14 @@ class spell_dh_meteoric_rise : public AuraScript
     }
 };
 
-// 1253676 - Doomsayer (Void Ray calls down 3 meteors, once per fight: before combat or in its first 10 sec)
-class spell_dh_doomsayer : public AuraScript
+// Talents that empower one ability per fight, used either before combat or in its first seconds
+// 1253676 - Doomsayer (Void Ray or Infernal Strike call down meteors)
+// 389724 - Felfire Fist (Infernal Strike places a Sigil of Flame)
+class spell_dh_combat_opener : public AuraScript
 {
     bool Validate(SpellInfo const* spellInfo) override
     {
-        return ValidateSpellInfo({ SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF })
+        return ValidateSpellInfo({ _inCombatBuff, _outOfCombatBuff })
             && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
     }
 
@@ -4732,31 +4774,36 @@ class spell_dh_doomsayer : public AuraScript
         Unit* unit = GetUnitOwner();
         if (unit->IsInCombat())
         {
-            unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+            unit->RemoveAurasDueToSpell(_outOfCombatBuff);
             if (!enteredCombat || !IsAvailable(unit))
                 return;
 
-            int32 duration = sSpellMgr->AssertSpellInfo(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, DIFFICULTY_NONE)->GetDuration();
-            unit->CastSpell(unit, SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, CastSpellExtraArgsInit{
+            // Devourer has more time for Doomsayer
+            int32 multiplier = 1;
+            if (_talent == SPELL_DH_DOOMSAYER_TALENT && !IsVengeanceDemonHunter(unit))
+                multiplier = GetEffect(EFFECT_1)->GetAmountAsInt();
+
+            int32 duration = sSpellMgr->AssertSpellInfo(_inCombatBuff, DIFFICULTY_NONE)->GetDuration();
+            unit->CastSpell(unit, _inCombatBuff, CastSpellExtraArgsInit{
                 .TriggerFlags = DevourerSouls::TriggerFlags,
-                .SpellValueOverrides = { { SPELLVALUE_DURATION, duration * GetEffect(EFFECT_1)->GetAmountAsInt() } }
+                .SpellValueOverrides = { { SPELLVALUE_DURATION, duration * multiplier } }
             });
         }
         else
         {
-            unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
+            unit->RemoveAurasDueToSpell(_inCombatBuff);
             if (IsAvailable(unit))
-                unit->CastSpell(unit, SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF, DevourerSouls::TriggerFlags);
+                unit->CastSpell(unit, _outOfCombatBuff, DevourerSouls::TriggerFlags);
         }
     }
 
     // Combat state changes are announced while iterating auras, so don't remove any until that is over
-    static void ScheduleUpdate(Unit* unit, bool enteredCombat)
+    void ScheduleUpdate(Unit* unit, bool enteredCombat) const
     {
-        unit->m_Events.AddEventAtOffset([unit, enteredCombat]()
+        unit->m_Events.AddEventAtOffset([unit, enteredCombat, talentId = _talent]()
         {
-            if (Aura const* talent = unit->GetAura(SPELL_DH_DOOMSAYER_TALENT))
-                if (spell_dh_doomsayer const* script = talent->GetScript<spell_dh_doomsayer>())
+            if (Aura const* talent = unit->GetAura(talentId))
+                if (spell_dh_combat_opener const* script = talent->GetScript<spell_dh_combat_opener>())
                     script->UpdateBuffs(enteredCombat);
         }, 0ms);
     }
@@ -4768,8 +4815,8 @@ class spell_dh_doomsayer : public AuraScript
 
     void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
     {
-        GetTarget()->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
-        GetTarget()->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+        GetTarget()->RemoveAurasDueToSpell(_inCombatBuff);
+        GetTarget()->RemoveAurasDueToSpell(_outOfCombatBuff);
     }
 
     void HandleEnterLeaveCombat(bool isNowInCombat)
@@ -4783,29 +4830,36 @@ class spell_dh_doomsayer : public AuraScript
     bool IsAvailable(Unit const* unit) const
     {
         Player const* player = unit->ToPlayer();
-        return !_used && player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer;
+        return !_used && player && (IsVengeanceDemonHunter(unit)
+            || (_talent == SPELL_DH_DOOMSAYER_TALENT && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer));
     }
 
     void Register() override
     {
-        AfterEffectApply += AuraEffectApplyFn(spell_dh_doomsayer::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
-        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_doomsayer::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
-        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_doomsayer::HandleEnterLeaveCombat);
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_combat_opener::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_combat_opener::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_combat_opener::HandleEnterLeaveCombat);
     }
 
+    uint32 _talent;
+    uint32 _inCombatBuff;
+    uint32 _outOfCombatBuff;
     bool _used = false;
 
 public:
+    explicit spell_dh_combat_opener(uint32 talent, uint32 inCombatBuff, uint32 outOfCombatBuff)
+        : _talent(talent), _inCombatBuff(inCombatBuff), _outOfCombatBuff(outOfCombatBuff) { }
+
     // Out of combat the buff itself can be missing (it does not survive death), the talent still works
     bool TryConsume(Unit* unit)
     {
-        if (!unit->HasAura(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF) && !unit->HasAura(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF)
+        if (!unit->HasAura(_inCombatBuff) && !unit->HasAura(_outOfCombatBuff)
             && (unit->IsInCombat() || !IsAvailable(unit)))
             return false;
 
         _used = true;
-        unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF);
-        unit->RemoveAurasDueToSpell(SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
+        unit->RemoveAurasDueToSpell(_inCombatBuff);
+        unit->RemoveAurasDueToSpell(_outOfCombatBuff);
         return true;
     }
 };
@@ -4843,7 +4897,7 @@ class spell_dh_doomsayer_void_ray : public SpellScript
         if (!target || !doomsayer)
             return;
 
-        spell_dh_doomsayer* script = doomsayer->GetBase()->GetScript<spell_dh_doomsayer>();
+        spell_dh_combat_opener* script = doomsayer->GetBase()->GetScript<spell_dh_combat_opener>();
         if (script && script->TryConsume(caster))
             Annihilator::FireMeteors(caster, target, doomsayer->GetAmountAsInt(), caster->HasAura(SPELL_DH_WORLD_KILLER_TALENT), false);
     }
@@ -4857,6 +4911,8 @@ class spell_dh_doomsayer_void_ray : public SpellScript
 // 1256308 - Dark Matter
 // 1264087 - Doomsayer
 // 1265768 - Doomsayer
+// 1265751 - Felfire Fist
+// 1265759 - Felfire Fist
 class spell_dh_annihilator_consumed_by_script : public AuraScript
 {
     // These have a proc charge that any harmful spell would use up, the spells they empower remove them instead
@@ -4871,13 +4927,14 @@ class spell_dh_annihilator_consumed_by_script : public AuraScript
     }
 };
 
-// 1253769 - Catastrophe (attached to 1256305 - Voidfall Meteor, 1256619 - World Killer and 1264129 - Meteor Shower)
+// 1253769 - Catastrophe (attached to 1256305, 1256306 - Voidfall Meteor, 1256617, 1256619 - World Killer and 1264129, 1264130 - Meteor Shower)
 class spell_dh_catastrophe : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellEffect({ { SPELL_DH_CATASTROPHE_TALENT, EFFECT_0 }, { SPELL_DH_CATASTROPHE_DOT_DEVOURER, EFFECT_0 } })
-            && sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_DEVOURER, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+        return ValidateSpellEffect({ { SPELL_DH_CATASTROPHE_TALENT, EFFECT_0 }, { SPELL_DH_CATASTROPHE_DOT_DEVOURER, EFFECT_0 }, { SPELL_DH_CATASTROPHE_DOT_VENGEANCE, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_DEVOURER, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_VENGEANCE, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
     }
 
     bool Load() override
@@ -4893,9 +4950,10 @@ class spell_dh_catastrophe : public SpellScript
         if (!target || !target->IsAlive() || !catastrophe || GetHitDamage() <= 0)
             return;
 
-        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_CATASTROPHE_DOT_DEVOURER, GetCastDifficulty())->GetEffect(EFFECT_0);
+        uint32 dotSpellId = IsVengeanceDemonHunter(GetCaster()) ? SPELL_DH_CATASTROPHE_DOT_VENGEANCE : SPELL_DH_CATASTROPHE_DOT_DEVOURER;
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(dotSpellId, GetCastDifficulty())->GetEffect(EFFECT_0);
         SpellEffectValue amount = CalculatePct(SpellEffectValue(GetHitDamage()), catastrophe->GetAmount()) / dot.GetPeriodicTickCount();
-        GetCaster()->CastSpell(target, SPELL_DH_CATASTROPHE_DOT_DEVOURER, CastSpellExtraArgs(DevourerSouls::TriggerFlags)
+        GetCaster()->CastSpell(target, dotSpellId, CastSpellExtraArgs(DevourerSouls::TriggerFlags)
             .AddSpellMod(SPELLVALUE_BASE_POINT0, amount));
     }
 
@@ -4905,6 +4963,7 @@ class spell_dh_catastrophe : public SpellScript
     }
 };
 
+// 1256617 - World Killer
 // 1256619 - World Killer
 class spell_dh_world_killer : public SpellScript
 {
@@ -4913,18 +4972,26 @@ class spell_dh_world_killer : public SpellScript
         return ValidateSpellEffect({ { SPELL_DH_WORLD_KILLER_TALENT, EFFECT_3 } });
     }
 
-    // One Soul Fragment per meteor, however many targets it hits
+    // Once per meteor, however many targets it hits: Devourer gets a Soul Fragment, Vengeance gets Metamorphosis back sooner
     void HandleAfterHit()
     {
-        if (_spawned)
+        if (_handled)
             return;
+
+        if (IsVengeanceDemonHunter(GetCaster()))
+        {
+            _handled = true;
+            if (AuraEffect const* worldKiller = GetCaster()->GetAuraEffect(SPELL_DH_WORLD_KILLER_TALENT, EFFECT_2))
+                GetCaster()->GetSpellHistory()->ModifyCooldown(SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM, -Seconds(worldKiller->GetAmountAsInt()));
+            return;
+        }
 
         Unit* target = GetHitUnit();
         AuraEffect const* worldKiller = GetCaster()->GetAuraEffect(SPELL_DH_WORLD_KILLER_TALENT, EFFECT_3);
         if (!target || !worldKiller)
             return;
 
-        _spawned = true;
+        _handled = true;
         DevourerSouls::SpawnFragments(target, GetCaster(), worldKiller->GetAmountAsInt());
     }
 
@@ -4933,10 +5000,11 @@ class spell_dh_world_killer : public SpellScript
         AfterHit += SpellHitFn(spell_dh_world_killer::HandleAfterHit);
     }
 
-    bool _spawned = false;
+    bool _handled = false;
 };
 
-// 1253817 - Otherworldly Focus (attached to 1221162 - Collapsing Star, 1256305 - Voidfall Meteor, 1256619 - World Killer and 1264129 - Meteor Shower)
+// 1253817 - Otherworldly Focus (attached to 247455 - Spirit Bomb, 1221162 - Collapsing Star,
+// 1256305, 1256306 - Voidfall Meteor, 1256617, 1256619 - World Killer and 1264129, 1264130 - Meteor Shower)
 class spell_dh_otherworldly_focus : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -4947,11 +5015,10 @@ class spell_dh_otherworldly_focus : public SpellScript
     bool Load() override
     {
         Aura const* talent = GetCaster()->GetAura(SPELL_DH_OTHERWORLDLY_FOCUS_TALENT);
-        if (!talent || !talent->HasEffect(EFFECT_1) || !talent->HasEffect(EFFECT_2))
+        if (!talent || !talent->HasEffect(EFFECT_0) || !talent->HasEffect(EFFECT_1) || !talent->HasEffect(EFFECT_2))
             return false;
 
-        // Effect 0 is the Vengeance bonus
-        _damageBonus = talent->GetEffect(EFFECT_2)->GetAmount();
+        _damageBonus = talent->GetEffect(IsVengeanceDemonHunter(GetCaster()) ? EFFECT_0 : EFFECT_2)->GetAmount();
         _reductionPerTarget = talent->GetEffect(EFFECT_1)->GetAmount();
         return true;
     }
@@ -5195,6 +5262,127 @@ enum DemonHunterVengeanceSoulSpells
     SPELL_DH_FRACTURE_MAIN_HAND                    = 225919
 };
 
+/*
+ * Vengeance talents, from 12.1.7.71586 spell data
+ */
+enum DemonHunterVengeanceSpells
+{
+    SPELL_DH_CHARRED_FLESH_TALENT                  = 336639,
+    SPELL_DH_FALLOUT_TALENT                        = 227174,
+    SPELL_DH_FELFIRE_FIST_IN_COMBAT_BUFF           = 1265759,
+    SPELL_DH_FELFIRE_FIST_OUT_OF_COMBAT_BUFF       = 1265751,
+    SPELL_DH_FELFIRE_FIST_TALENT                   = 389724,
+    SPELL_DH_FOCUSED_CLEAVE_TALENT                 = 343207,
+    SPELL_DH_FRAILTY_DEBUFF                        = 247456,
+    SPELL_DH_FRAILTY_HEAL                          = 227255,
+    SPELL_DH_FRAILTY_HEAL_PERIODIC                 = 391123,
+    SPELL_DH_FRAILTY_TALENT                        = 389958,
+    SPELL_DH_REVEL_IN_PAIN_ABSORB                  = 1265857,
+    SPELL_DH_RUINOUS_BULWARK_ABSORB                = 326863,
+    SPELL_DH_RUINOUS_BULWARK_TALENT                = 326853,
+    SPELL_DH_SEETHING_ANGER                        = 1270547,
+    SPELL_DH_SOUL_BARRIER_ABSORB                   = 263648,
+    SPELL_DH_SOUL_BARRIER_TALENT                   = 1265924,
+    SPELL_DH_SOULCRUSH_TALENT                      = 389985,
+    SPELL_DH_SPIRIT_BOMB_EXPLOSION                 = 247455,
+    SPELL_DH_UNTETHERED_RAGE_BUFF                  = 1270476,
+    SPELL_DH_UNTETHERED_RAGE_TALENT                = 1270444,
+    SPELL_DH_UNTETHERED_RAGE_TALENT_3              = 1270449,
+    SPELL_DH_VENGEFUL_BEAST_TALENT                 = 1265818,
+    SPELL_DH_VOID_REAVER_TALENT                    = 268175,
+    SPELL_DH_VOLATILE_FLAMEBLOOD_ENERGIZE          = 392997,
+    SPELL_DH_VOLATILE_FLAMEBLOOD_TALENT            = 390808,
+    SPELL_DH_VULNERABILITY_TALENT                  = 389976
+};
+
+namespace VengeanceTalents
+{
+    TriggerCastFlags constexpr TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR;
+
+    // The spell data has an internal cooldown but procs can't be used for these, they would only affect one target per cast
+    bool TryStartInternalCooldown(Unit* caster, uint32 talentId)
+    {
+        if (caster->GetSpellHistory()->HasCooldown(talentId))
+            return false;
+
+        caster->GetSpellHistory()->AddCooldown(talentId, 0, 900ms);
+        return true;
+    }
+
+    // Chance of Untethered Rage after consuming Soul Fragments with Soul Cleave or Spirit Bomb
+    // The base chance and its growth per stack of Seething Anger aren't in the spell data, the values are SimulationCraft's estimate
+    void TriggerUntetheredRage(Unit* caster, int32 consumedFragments)
+    {
+        static constexpr float BaseChancePerFragment = 0.75f;
+        static constexpr float GrowthPerStack = 1.35f;
+
+        if (consumedFragments <= 0 || !caster->HasAura(SPELL_DH_UNTETHERED_RAGE_TALENT))
+            return;
+
+        Aura const* seethingAnger = caster->GetAura(SPELL_DH_SEETHING_ANGER);
+        if (roll_chance(consumedFragments * BaseChancePerFragment * std::pow(GrowthPerStack, seethingAnger ? seethingAnger->GetStackAmount() : 0)))
+        {
+            caster->RemoveAurasDueToSpell(SPELL_DH_SEETHING_ANGER);
+            caster->CastSpell(caster, SPELL_DH_UNTETHERED_RAGE_BUFF, TriggerFlags);
+        }
+        else if (caster->HasAura(SPELL_DH_UNTETHERED_RAGE_TALENT_3) && !caster->HasAura(SPELL_DH_UNTETHERED_RAGE_BUFF))
+            caster->CastSpell(caster, SPELL_DH_SEETHING_ANGER, TriggerFlags);
+    }
+
+    // Adds to an absorb shield, up to an optional maximum
+    // The amount is set directly, absorb bonuses would multiply it again with every addition
+    void AddAbsorb(Unit* unit, uint32 spellId, SpellEffectValue amount, Optional<SpellEffectValue> maxAmount = {})
+    {
+        AuraEffect* absorb = unit->GetAuraEffect(spellId, EFFECT_0, unit->GetGUID());
+        if (absorb)
+            amount += absorb->GetAmount();
+
+        if (maxAmount)
+            amount = std::min(amount, *maxAmount);
+
+        if (amount < 1)
+            return;
+
+        if (absorb)
+            absorb->GetBase()->RefreshDuration();
+        else
+        {
+            unit->CastSpell(unit, spellId, CastSpellExtraArgs(TriggerFlags).AddSpellMod(SPELLVALUE_BASE_POINT0, amount));
+            absorb = unit->GetAuraEffect(spellId, EFFECT_0, unit->GetGUID());
+        }
+
+        if (absorb)
+            absorb->ChangeAmount(amount);
+    }
+
+    // Never pulls neutral creatures that happen to stand nearby
+    bool IsHostileTarget(Unit const* caster, Unit const* target)
+    {
+        return caster->IsValidAttackTarget(target) && (caster->IsHostileTo(target) || caster->IsInCombatWith(target));
+    }
+
+    // Enemies close to a position, the current target first and then by distance
+    Unit* SelectEnemyNear(Unit* caster, Position const& position, float range)
+    {
+        if (Player const* player = caster->ToPlayer())
+            if (Unit* selected = player->GetSelectedUnit())
+                if (selected->IsAlive() && caster->IsValidAttackTarget(selected) && selected->IsInDist(position, range + selected->GetCombatReach()))
+                    return selected;
+
+        std::vector<Unit*> targets;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(caster, caster, caster->GetExactDist(position) + range);
+        Trinity::UnitListSearcher searcher(caster, targets, check);
+        Cell::VisitAllObjects(caster, searcher, caster->GetExactDist(position) + range);
+        std::erase_if(targets, [&](Unit const* target)
+        {
+            return !IsHostileTarget(caster, target) || !target->IsInDist(position, range + target->GetCombatReach());
+        });
+
+        auto nearest = std::ranges::min_element(targets, {}, [&](Unit const* target) { return target->GetExactDistSq(position); });
+        return nearest != targets.end() ? *nearest : nullptr;
+    }
+}
+
 // Range in which abilities can consume Soul Fragments
 constexpr float SoulFragmentConsumeRange = 20.0f;
 
@@ -5229,7 +5417,7 @@ class spell_dh_vengeance_shatter_soul : public SpellScript
     }
 };
 
-// Damage bonus from consumed Soul Fragments, passed from Soul Cleave to its damage spell
+// Damage bonus from consumed Soul Fragments, passed from Soul Cleave and Spirit Bomb to their damage spells
 struct SoulCleaveArgs
 {
     SpellEffectValue DamageBonus = 0;
@@ -5248,8 +5436,11 @@ class spell_dh_soul_cleave : public SpellScript
     void HandleOnCast()
     {
         Unit* caster = GetCaster();
-        int32 consumed = at_dh_shattered_souls_base::ConsumeFragments(caster, GetEffectInfo(EFFECT_2).CalcValueAsInt(caster), SoulFragmentConsumeRange);
+        // Untethered Rage raises effect 1 instead of effect 2
+        int32 maxFragments = GetEffectInfo(EFFECT_1).CalcValueAsInt(caster) + GetEffectInfo(EFFECT_2).CalcValueAsInt(caster);
+        int32 consumed = at_dh_shattered_souls_base::ConsumeFragments(caster, maxFragments, SoulFragmentConsumeRange);
         _damageBonus = GetEffectInfo(EFFECT_0).CalcValue(caster) * consumed;
+        VengeanceTalents::TriggerUntetheredRage(caster, consumed);
     }
 
     // Replaces the default trigger so the damage spell knows how many fragments were consumed
@@ -5287,15 +5478,614 @@ class spell_dh_soul_cleave : public SpellScript
 // 228478 - Soul Cleave
 class spell_dh_soul_cleave_damage : public SpellScript
 {
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* victim, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg))
+            AddPct(pctMod, args->DamageBonus);
+
+        if (victim == GetExplTargetUnit())
+            if (AuraEffect const* focusedCleave = GetCaster()->GetAuraEffect(SPELL_DH_FOCUSED_CLEAVE_TALENT, EFFECT_0))
+                AddPct(pctMod, focusedCleave->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_soul_cleave_damage::HandleDamage);
+    }
+};
+
+// 247454 - Spirit Bomb
+class spell_dh_spirit_bomb : public SpellScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_SPIRIT_BOMB_EXPLOSION, SPELL_DH_SOUL_BARRIER_ABSORB })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 }, { SPELL_DH_SOUL_BARRIER_TALENT, EFFECT_1 } });
+    }
+
+    SpellCastResult CheckFragments()
+    {
+        if (at_dh_shattered_souls_base::HasFragmentInRange(GetCaster(), SoulFragmentConsumeRange))
+            return SPELL_CAST_OK;
+
+        SetCustomCastResultMessage(SPELL_CUSTOM_ERROR_REQUIRES_NEARBY_SOUL_FRAGMENT);
+        return SPELL_FAILED_CUSTOM_ERROR;
+    }
+
+    void HandleOnCast()
+    {
+        Unit* caster = GetCaster();
+        int32 consumed = at_dh_shattered_souls_base::ConsumeFragments(caster, GetEffectInfo(EFFECT_1).CalcValueAsInt(caster), SoulFragmentConsumeRange);
+        _damageBonus = GetEffectInfo(EFFECT_0).CalcValue(caster) * consumed;
+
+        if (Aura const* soulBarrier = caster->GetAura(SPELL_DH_SOUL_BARRIER_TALENT))
+            if (soulBarrier->HasEffect(EFFECT_0) && soulBarrier->HasEffect(EFFECT_1))
+                caster->CastSpell(caster, SPELL_DH_SOUL_BARRIER_ABSORB, CastSpellExtraArgs(VengeanceTalents::TriggerFlags)
+                    .AddSpellMod(SPELLVALUE_BASE_POINT0, CalculatePct(SpellEffectValue(caster->GetMaxHealth()),
+                        soulBarrier->GetEffect(EFFECT_0)->GetAmount() + soulBarrier->GetEffect(EFFECT_1)->GetAmount() * consumed)));
+
+        VengeanceTalents::TriggerUntetheredRage(caster, consumed);
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->m_Events.AddEventAtOffset([caster = GetCaster(), castId = GetSpell()->m_castId, damageBonus = _damageBonus]()
+        {
+            if (!caster->IsAlive())
+                return;
+
+            caster->CastSpell(caster, SPELL_DH_SPIRIT_BOMB_EXPLOSION, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_FULL_MASK,
+                .OriginalCastId = castId,
+                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus }
+            });
+        }, 1s);
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_dh_spirit_bomb::CheckFragments);
+        OnCast += SpellCastFn(spell_dh_spirit_bomb::HandleOnCast);
+        AfterCast += SpellCastFn(spell_dh_spirit_bomb::HandleAfterCast);
+    }
+
+    SpellEffectValue _damageBonus = 0;
+};
+
+// 247455 - Spirit Bomb
+class spell_dh_spirit_bomb_damage : public SpellScript
+{
     void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
     {
         if (SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg))
             AddPct(pctMod, args->DamageBonus);
     }
 
+    // Annihilator's meteors land on the current target if it was hit, otherwise on the closest enemy
+    void HandleMeteors(std::list<WorldObject*>& targets) const
+    {
+        if (targets.empty())
+            return;
+
+        Unit* caster = GetCaster();
+        auto target = std::ranges::find(targets, caster->GetTarget(), [](WorldObject const* object) { return object->GetGUID(); });
+        if (target == targets.end())
+            target = std::ranges::min_element(targets, {}, [=](WorldObject const* object) { return object->GetExactDistSq(caster); });
+
+        Unit* meteorTarget = (*target)->ToUnit();
+        if (!meteorTarget)
+            return;
+
+        // Spirit Bomb only spends Voidfall when Meteoric Fall drops all meteors at once
+        if (caster->HasAura(SPELL_DH_METEORIC_FALL_TALENT))
+            Annihilator::SpendVoidfall(caster, meteorTarget);
+
+        Annihilator::TryMeteorShower(caster, meteorTarget);
+    }
+
     void Register() override
     {
-        CalcDamage += SpellCalcDamageFn(spell_dh_soul_cleave_damage::HandleDamage);
+        CalcDamage += SpellCalcDamageFn(spell_dh_spirit_bomb_damage::HandleDamage);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_dh_spirit_bomb_damage::HandleMeteors, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+    }
+};
+
+// 389958 - Frailty (attached to 204598 - Sigil of Flame, 228478 - Soul Cleave and 247455 - Spirit Bomb)
+class spell_dh_frailty : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_FRAILTY_DEBUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_FRAILTY_TALENT);
+    }
+
+    void HandleAfterHit() const
+    {
+        if (Unit* target = GetHitUnit(); target && target->IsAlive())
+            GetCaster()->CastSpell(target, SPELL_DH_FRAILTY_DEBUFF, CastSpellExtraArgsInit{
+                .TriggerFlags = VengeanceTalents::TriggerFlags,
+                .TriggeringSpell = GetSpell()
+            });
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_frailty::HandleAfterHit);
+    }
+};
+
+// 391123 - Frailty
+class spell_dh_frailty_heal : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_FRAILTY_HEAL });
+    }
+
+    void HandlePeriodic(AuraEffect const* aurEff)
+    {
+        PreventDefaultAction();
+        if (_healing < 1)
+            return;
+
+        GetTarget()->CastSpell(GetTarget(), SPELL_DH_FRAILTY_HEAL, CastSpellExtraArgs(VengeanceTalents::TriggerFlags)
+            .SetTriggeringAura(aurEff)
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, _healing));
+        _healing = 0;
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_frailty_heal::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+
+    SpellEffectValue _healing = 0;
+
+public:
+    void AddHealing(SpellEffectValue healing) { _healing += healing; }
+};
+
+// 247456 - Frailty
+class spell_dh_frailty_debuff : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_VOID_REAVER_TALENT, EFFECT_1 }, { SPELL_DH_VULNERABILITY_TALENT, EFFECT_0 } });
+    }
+
+    // Soulcrush is already part of the amount
+    void CalcVoidReaver(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool const& /*canBeRecalculated*/) const
+    {
+        Unit const* caster = GetCaster();
+        if (!caster || !caster->HasAura(SPELL_DH_VOID_REAVER_TALENT))
+            amount = 0;
+    }
+
+    void CalcVulnerability(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool const& /*canBeRecalculated*/) const
+    {
+        amount = 0;
+        if (Unit const* caster = GetCaster())
+            if (AuraEffect const* vulnerability = caster->GetAuraEffect(SPELL_DH_VULNERABILITY_TALENT, EFFECT_0))
+                amount = vulnerability->GetAmount() * (caster->HasAura(SPELL_DH_SOULCRUSH_TALENT) ? 2 : 1);
+    }
+
+    bool CheckProc(ProcEventInfo const& eventInfo) const
+    {
+        return eventInfo.GetDamageInfo() && eventInfo.GetActor() && eventInfo.GetActor()->GetGUID() == GetCasterGUID();
+    }
+
+    void HandleProc(ProcEventInfo const& eventInfo) const
+    {
+        if (Aura const* heal = eventInfo.GetActor()->GetAura(SPELL_DH_FRAILTY_HEAL_PERIODIC))
+            if (spell_dh_frailty_heal* script = heal->GetScript<spell_dh_frailty_heal>())
+                script->AddHealing(CalculatePct(SpellEffectValue(eventInfo.GetDamageInfo()->GetDamage()), GetEffect(EFFECT_0)->GetAmount()));
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_frailty_debuff::CalcVoidReaver, EFFECT_2, SPELL_AURA_MOD_IGNORE_TARGET_RESIST);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_frailty_debuff::CalcVulnerability, EFFECT_3, SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_frailty_debuff::CalcVulnerability, EFFECT_4, SPELL_AURA_MOD_MELEE_DAMAGE_FROM_CASTER);
+        DoCheckProc += AuraCheckProcFn(spell_dh_frailty_debuff::CheckProc);
+        OnProc += AuraProcFn(spell_dh_frailty_debuff::HandleProc);
+    }
+};
+
+// 218612 - Feed the Demon
+class spell_dh_feed_the_demon : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_DEMON_SPIKES_TRIGGER })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    bool CheckFurySpent(ProcEventInfo const& eventInfo)
+    {
+        Spell const* procSpell = eventInfo.GetProcSpell();
+        int32 requiredFury = GetEffect(EFFECT_0)->GetAmountAsInt();
+        if (!procSpell || requiredFury <= 0)
+            return false;
+
+        _furySpent += std::max<int32>(procSpell->GetPowerTypeCostAmount(POWER_FURY).value_or(0), 0);
+        return _furySpent >= requiredFury;
+    }
+
+    void HandleProc(ProcEventInfo const& /*eventInfo*/)
+    {
+        int32 requiredFury = GetEffect(EFFECT_0)->GetAmountAsInt();
+        GetTarget()->GetSpellHistory()->ModifyCooldown(SPELL_DH_DEMON_SPIKES_TRIGGER,
+            -Milliseconds(_furySpent / requiredFury * GetEffect(EFFECT_1)->GetAmountAsInt()));
+        _furySpent %= requiredFury;
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_feed_the_demon::CheckFurySpent);
+        OnProc += AuraProcFn(spell_dh_feed_the_demon::HandleProc);
+    }
+
+    int32 _furySpent = 0;
+};
+
+// 227174 - Fallout, 336639 - Charred Flesh and 390808 - Volatile Flameblood (attached to 258921, 258922 - Immolation Aura)
+class spell_dh_immolation_aura_vengeance_talents : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return spell_dh_shattered_souls_base_lesser::Validate()
+            && ValidateSpellInfo({ SPELL_DH_FALLOUT_TALENT, SPELL_DH_VOLATILE_FLAMEBLOOD_ENERGIZE })
+            && ValidateSpellEffect({ { SPELL_DH_CHARRED_FLESH_TALENT, EFFECT_0 }, { SPELL_DH_VOLATILE_FLAMEBLOOD_TALENT, EFFECT_0 } });
+    }
+
+    bool Load() override
+    {
+        return IsVengeanceDemonHunter(GetCaster());
+    }
+
+    // Only the initial damage. The chance with more than one target isn't in the spell data, it is SimulationCraft's estimate
+    void HandleFallout() const
+    {
+        static constexpr int32 ChancePerTarget = 60;
+
+        ImmolationAuras::Slot const* slot = ImmolationAuras::FindByDamage(GetSpellInfo()->Id);
+        if (!slot || slot->InitialDamage != GetSpellInfo()->Id || !GetCaster()->HasAura(SPELL_DH_FALLOUT_TALENT))
+            return;
+
+        if (GetUnitTargetCountForEffect(EFFECT_0) == 1 || roll_chance(ChancePerTarget))
+            spell_dh_shattered_souls_base_lesser::CreateFragments(GetHitUnit(), GetCaster(), 1);
+    }
+
+    static void ExtendAura(Aura* aura, int32 duration)
+    {
+        if (!aura)
+            return;
+
+        aura->SetMaxDuration(aura->GetMaxDuration() + duration);
+        aura->SetDuration(aura->GetDuration() + duration);
+    }
+
+    void HandleCharredFlesh()
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* charredFlesh = caster->GetAuraEffect(SPELL_DH_CHARRED_FLESH_TALENT, EFFECT_0);
+        if (!charredFlesh)
+            return;
+
+        static constexpr std::array<uint32, 2> FieryBrands = { SPELL_DH_FIERY_BRAND_DEBUFF_RANK_1, SPELL_DH_FIERY_BRAND_DEBUFF_RANK_2 };
+        int32 duration = charredFlesh->GetAmountAsInt();
+
+        // One cast extends the effects on every target it hits
+        if (!_extendsAuras)
+            _extendsAuras = VengeanceTalents::TryStartInternalCooldown(caster, SPELL_DH_CHARRED_FLESH_TALENT);
+        if (!*_extendsAuras)
+            return;
+
+        for (uint32 fieryBrand : FieryBrands)
+        {
+            Aura* debuff = GetHitUnit()->GetAura(fieryBrand, caster->GetGUID());
+            if (!debuff)
+                continue;
+
+            ExtendAura(debuff, duration);
+
+            // The damage reduction lasts as long as the brand
+            if (!_extendedFieryBrandSelf)
+            {
+                _extendedFieryBrandSelf = true;
+                ExtendAura(caster->GetAura(fieryBrand, caster->GetGUID()), duration);
+            }
+        }
+
+        ExtendAura(GetHitUnit()->GetAura(SPELL_DH_SIGIL_OF_FLAME_AOE, caster->GetGUID()), duration);
+    }
+
+    void HandleVolatileFlameblood() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* volatileFlameblood = caster->GetAuraEffect(SPELL_DH_VOLATILE_FLAMEBLOOD_TALENT, EFFECT_0);
+        if (!volatileFlameblood || !IsHitCrit() || !VengeanceTalents::TryStartInternalCooldown(caster, SPELL_DH_VOLATILE_FLAMEBLOOD_TALENT))
+            return;
+
+        // $m1-$M1, the same spread as every other effect of the spell
+        SpellEffectValue fury = volatileFlameblood->GetSpellEffectInfo().CalcValue(caster);
+        caster->CastSpell(caster, SPELL_DH_VOLATILE_FLAMEBLOOD_ENERGIZE, CastSpellExtraArgs(VengeanceTalents::TriggerFlags)
+            .SetTriggeringSpell(GetSpell())
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, fury));
+    }
+
+    void HandleAfterHit()
+    {
+        if (!GetHitUnit() || GetHitDamage() <= 0)
+            return;
+
+        HandleFallout();
+        HandleCharredFlesh();
+        HandleVolatileFlameblood();
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_immolation_aura_vengeance_talents::HandleAfterHit);
+    }
+
+    Optional<bool> _extendsAuras;
+    bool _extendedFieryBrandSelf = false;
+};
+
+// 207739 - Burning Alive (attached to 207744 and 207771 - Fiery Brand)
+class spell_dh_burning_alive : public AuraScript
+{
+    static constexpr float SpreadRange = 8.0f;
+
+    // This effect has no spell to trigger, it is only the timer of Burning Alive
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        PreventDefaultAction();
+
+        Unit* caster = GetCaster();
+        if (_isSpread || !caster || !caster->HasAura(SPELL_DH_BURNING_ALIVE))
+            return;
+
+        std::vector<Unit*> targets;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(GetTarget(), caster, SpreadRange);
+        Trinity::UnitListSearcher searcher(GetTarget(), targets, check);
+        Cell::VisitAllObjects(GetTarget(), searcher, SpreadRange);
+        std::erase_if(targets, [&](Unit* target)
+        {
+            return !VengeanceTalents::IsHostileTarget(caster, target) || target->HasAura(GetId(), caster->GetGUID()) || !caster->IsWithinLOSInMap(target)
+                || target->IsCritter() || target->HasBreakableByDamageCrowdControlAura();
+        });
+
+        if (targets.empty())
+            return;
+
+        Unit* target = Trinity::Containers::SelectRandomContainerElement(targets);
+        caster->CastSpell(target, GetId(), VengeanceTalents::TriggerFlags);
+
+        // Only the brand applied by casting Fiery Brand spreads
+        if (Aura const* spread = target->GetAura(GetId(), caster->GetGUID()))
+            if (spell_dh_burning_alive* script = spread->GetScript<spell_dh_burning_alive>())
+                script->_isSpread = true;
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_burning_alive::HandlePeriodic, EFFECT_ALL, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+
+    bool _isSpread = false;
+};
+
+// 343014 - Revel in Pain
+class spell_dh_revel_in_pain : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_REVEL_IN_PAIN_ABSORB })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        return eventInfo.GetDamageInfo() && eventInfo.GetDamageInfo()->GetSchoolMask() & SPELL_SCHOOL_MASK_FIRE;
+    }
+
+    void HandleProc(ProcEventInfo const& eventInfo) const
+    {
+        Unit* target = GetTarget();
+
+        // The shield is stored in tenths of a percent
+        SpellEffectValue shield = CalculatePct(SpellEffectValue(eventInfo.GetDamageInfo()->GetDamage()), GetEffect(EFFECT_0)->GetAmount() / 10);
+        SpellEffectValue maxShield = CalculatePct(SpellEffectValue(target->GetMaxHealth()), GetEffect(EFFECT_1)->GetAmount());
+
+        // Fiery Brand also applies its damage reduction to the caster
+        if (target->HasAura(SPELL_DH_FIERY_BRAND_DEBUFF_RANK_1, target->GetGUID()) || target->HasAura(SPELL_DH_FIERY_BRAND_DEBUFF_RANK_2, target->GetGUID()))
+        {
+            shield *= 2;
+            maxShield *= 2;
+        }
+        else if (AuraEffect const* absorb = target->GetAuraEffect(SPELL_DH_REVEL_IN_PAIN_ABSORB, EFFECT_0, target->GetGUID()))
+            maxShield = std::max(maxShield, absorb->GetAmount()); // keep what was gained during Fiery Brand
+
+        VengeanceTalents::AddAbsorb(target, SPELL_DH_REVEL_IN_PAIN_ABSORB, shield, maxShield);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_revel_in_pain::CheckProc);
+        OnProc += AuraProcFn(spell_dh_revel_in_pain::HandleProc);
+    }
+};
+
+// 326853 - Ruinous Bulwark (attached to 212106 and 333120 - Fel Devastation)
+class spell_dh_ruinous_bulwark : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_RUINOUS_BULWARK_ABSORB })
+            && ValidateSpellEffect({ { SPELL_DH_RUINOUS_BULWARK_TALENT, EFFECT_1 } });
+    }
+
+    void HandleAfterHit() const
+    {
+        // Effect 1 is not an aura
+        if (GetHitHeal() > 0 && GetCaster()->HasAura(SPELL_DH_RUINOUS_BULWARK_TALENT))
+            VengeanceTalents::AddAbsorb(GetCaster(), SPELL_DH_RUINOUS_BULWARK_ABSORB, CalculatePct(SpellEffectValue(GetHitHeal()),
+                sSpellMgr->AssertSpellInfo(SPELL_DH_RUINOUS_BULWARK_TALENT, DIFFICULTY_NONE)->GetEffect(EFFECT_1).CalcValue(GetCaster())));
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_ruinous_bulwark::HandleAfterHit);
+    }
+};
+
+// 389724 - Felfire Fist and 1253676 - Doomsayer (attached to 189110 - Infernal Strike)
+class spell_dh_infernal_strike_talents : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_SIGIL_OF_FLAME, SPELL_DH_VOIDFALL_METEOR_VENGEANCE, SPELL_DH_WORLD_KILLER_METEOR_VENGEANCE })
+            && ValidateSpellEffect({ { SPELL_DH_DOOMSAYER_TALENT, EFFECT_2 } });
+    }
+
+    static bool TryConsume(Unit* caster, uint32 talentId)
+    {
+        Aura const* talent = caster->GetAura(talentId);
+        spell_dh_combat_opener* script = talent ? talent->GetScript<spell_dh_combat_opener>() : nullptr;
+        return script && script->TryConsume(caster);
+    }
+
+    void HandleAfterCast() const
+    {
+        static constexpr float MeteorTargetRange = 10.0f;
+
+        Unit* caster = GetCaster();
+        WorldLocation const* dest = GetExplTargetDest();
+        if (!dest)
+            return;
+
+        // The meteor needs an enemy where the leap ends, otherwise it is kept for the next one
+        AuraEffect const* doomsayer = caster->GetAuraEffect(SPELL_DH_DOOMSAYER_TALENT, EFFECT_2);
+        Unit* target = doomsayer ? VengeanceTalents::SelectEnemyNear(caster, *dest, MeteorTargetRange) : nullptr;
+        if (target && TryConsume(caster, SPELL_DH_DOOMSAYER_TALENT))
+            Annihilator::FireMeteors(caster, target, doomsayer->GetAmountAsInt(), false, false);
+
+        if (TryConsume(caster, SPELL_DH_FELFIRE_FIST_TALENT))
+            caster->CastSpell(dest->GetPosition(), SPELL_DH_SIGIL_OF_FLAME, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_FULL_MASK,
+                .TriggeringSpell = GetSpell()
+            });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_infernal_strike_talents::HandleAfterCast);
+    }
+};
+
+// 187827 - Metamorphosis
+class spell_dh_metamorphosis_vengeance : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_UNTETHERED_RAGE_BUFF })
+            && ValidateSpellEffect({ { SPELL_DH_UNTETHERED_RAGE_TALENT, EFFECT_0 } });
+    }
+
+    void OnPrecast() override
+    {
+        // Casts triggered by other abilities don't use Untethered Rage up
+        _untethered = !GetSpell()->IsTriggered() && GetCaster()->HasAura(SPELL_DH_UNTETHERED_RAGE_BUFF);
+        if (Aura const* metamorphosis = GetCaster()->GetAura(GetSpellInfo()->Id))
+            _previousDuration = std::max(metamorphosis->GetDuration(), 0);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (_untethered)
+        {
+            caster->RemoveAurasDueToSpell(SPELL_DH_UNTETHERED_RAGE_BUFF);
+
+            Aura* metamorphosis = caster->GetAura(GetSpellInfo()->Id);
+            AuraEffect const* untetheredRage = caster->GetAuraEffect(SPELL_DH_UNTETHERED_RAGE_TALENT, EFFECT_0);
+            if (metamorphosis && untetheredRage)
+            {
+                int32 duration = _previousDuration + untetheredRage->GetAmountAsInt() * IN_MILLISECONDS;
+                metamorphosis->SetMaxDuration(duration);
+                metamorphosis->SetDuration(duration);
+            }
+        }
+
+        Annihilator::HandleEnterVoidMetamorphosis(caster);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_metamorphosis_vengeance::HandleAfterCast);
+    }
+
+    bool _untethered = false;
+    int32 _previousDuration = 0;
+};
+
+// 187827 - Metamorphosis
+class spell_dh_vengeful_beast : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VENGEFUL_BEAST_TALENT });
+    }
+
+    void CalcAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool const& /*canBeRecalculated*/) const
+    {
+        if (!GetUnitOwner()->HasAura(SPELL_DH_VENGEFUL_BEAST_TALENT))
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_vengeful_beast::CalcAmount, EFFECT_13, SPELL_AURA_ADD_PCT_MODIFIER);
+    }
+};
+
+// 1253377 - Meteoric Rise (attached to 212084 - Fel Devastation)
+class spell_dh_meteoric_rise_vengeance : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return spell_dh_shattered_souls_base_lesser::Validate()
+            && ValidateSpellEffect({ { SPELL_DH_METEORIC_RISE_TALENT, EFFECT_3 } });
+    }
+
+    bool Load() override
+    {
+        return GetUnitOwner()->HasAura(SPELL_DH_METEORIC_RISE_TALENT);
+    }
+
+    // Spread evenly over the channel
+    void HandlePeriodic(AuraEffect const* aurEff) const
+    {
+        AuraEffect const* meteoricRise = GetTarget()->GetAuraEffect(SPELL_DH_METEORIC_RISE_TALENT, EFFECT_3);
+        uint32 totalTicks = aurEff->GetTotalTicks();
+        uint32 tick = aurEff->GetTickNumber();
+        if (!meteoricRise || !totalTicks || !tick)
+            return;
+
+        uint32 fragments = meteoricRise->GetAmountAsInt();
+        spell_dh_shattered_souls_base_lesser::CreateFragments(GetTarget(), GetTarget(),
+            int32(tick * fragments / totalTicks) - int32((tick - 1) * fragments / totalTicks));
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_meteoric_rise_vengeance::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
     }
 };
 
@@ -7317,7 +8107,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_voidfall_builder);
     RegisterSpellScript(spell_dh_voidfall_spender);
     RegisterSpellScript(spell_dh_meteoric_rise);
-    RegisterSpellScript(spell_dh_doomsayer);
+    RegisterSpellScriptWithArgs(spell_dh_combat_opener, "spell_dh_doomsayer", SPELL_DH_DOOMSAYER_TALENT, SPELL_DH_DOOMSAYER_IN_COMBAT_BUFF, SPELL_DH_DOOMSAYER_OUT_OF_COMBAT_BUFF);
     RegisterSpellScript(spell_dh_doomsayer_void_ray);
     RegisterSpellScript(spell_dh_annihilator_consumed_by_script);
     RegisterSpellScript(spell_dh_catastrophe);
@@ -7392,4 +8182,19 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_set_fire_to_the_pain);
     RegisterSpellScript(spell_dh_undying_embers);
     RegisterSpellScript(spell_dh_untethered_fury);
+    RegisterSpellScriptWithArgs(spell_dh_combat_opener, "spell_dh_felfire_fist", SPELL_DH_FELFIRE_FIST_TALENT, SPELL_DH_FELFIRE_FIST_IN_COMBAT_BUFF, SPELL_DH_FELFIRE_FIST_OUT_OF_COMBAT_BUFF);
+    RegisterSpellScript(spell_dh_spirit_bomb);
+    RegisterSpellScript(spell_dh_spirit_bomb_damage);
+    RegisterSpellScript(spell_dh_frailty);
+    RegisterSpellScript(spell_dh_frailty_heal);
+    RegisterSpellScript(spell_dh_frailty_debuff);
+    RegisterSpellScript(spell_dh_feed_the_demon);
+    RegisterSpellScript(spell_dh_immolation_aura_vengeance_talents);
+    RegisterSpellScript(spell_dh_burning_alive);
+    RegisterSpellScript(spell_dh_revel_in_pain);
+    RegisterSpellScript(spell_dh_ruinous_bulwark);
+    RegisterSpellScript(spell_dh_infernal_strike_talents);
+    RegisterSpellScript(spell_dh_metamorphosis_vengeance);
+    RegisterSpellScript(spell_dh_vengeful_beast);
+    RegisterSpellScript(spell_dh_meteoric_rise_vengeance);
 }

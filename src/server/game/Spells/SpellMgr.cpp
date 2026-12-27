@@ -4382,8 +4382,9 @@ void SpellMgr::LoadSpellInfoCorrections()
     });
 
     // Burning Blades
+    // Catastrophe (Vengeance)
     // A share of damage already dealt, damage bonuses must not be applied to it again
-    ApplySpellFix({ 453177 }, [](SpellInfo* spellInfo)
+    ApplySpellFix({ 453177, 1256667 }, [](SpellInfo* spellInfo)
     {
         spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
     });
@@ -5454,7 +5455,7 @@ void SpellMgr::LoadSpellInfoTargetCaps()
     });
 
     // Voidfall Meteor, World Killer
-    ApplySpellFix({ 1256305, 1256619 }, [](SpellInfo* spellInfo)
+    ApplySpellFix({ 1256305, 1256306, 1256617, 1256619 }, [](SpellInfo* spellInfo)
     {
         spellInfo->_LoadSqrtTargetLimit(8, 0, 1253304, EFFECT_1, {}, {});
     });
@@ -5624,6 +5625,12 @@ void SpellMgr::LoadSpellInfoTargetCaps()
     ApplySpellFix({ 444806 }, [](SpellInfo* spellInfo)
     {
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Spirit Bomb
+    ApplySpellFix({ 247455 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 247454, EFFECT_2, {}, {});
     });
 
     // Soul Cleave
