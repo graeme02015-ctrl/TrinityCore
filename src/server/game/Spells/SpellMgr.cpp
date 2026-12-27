@@ -4381,6 +4381,13 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->AttributesEx6 |= SPELL_ATTR6_IGNORE_CASTER_DAMAGE_MODIFIERS;
     });
 
+    // Burning Blades
+    // A share of damage already dealt, damage bonuses must not be applied to it again
+    ApplySpellFix({ 453177 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
+    });
+
     // Ice Lock
     ApplySpellFix({ 71614 }, [](SpellInfo* spellInfo)
     {
@@ -5625,8 +5632,9 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
     });
 
+    // Demonsurge
     // Voidsurge
-    ApplySpellFix({ 1246160 }, [](SpellInfo* spellInfo)
+    ApplySpellFix({ 452416, 1246160 }, [](SpellInfo* spellInfo)
     {
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_2, {}, {});
     });
