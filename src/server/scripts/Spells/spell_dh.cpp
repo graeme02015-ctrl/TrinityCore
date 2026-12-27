@@ -1819,6 +1819,37 @@ class spell_dh_fel_rush_havoc : public SpellScript
     }
 };
 
+// 197922 - Fel Rush (ground)
+// 197923 - Fel Rush (air and water)
+class spell_dh_fel_rush_momentum : public AuraScript
+{
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        _wasMovingForward = GetTarget()->HasUnitMovementFlag(MOVEMENTFLAG_FORWARD);
+    }
+
+    // The client keeps its horizontal speed while falling, so a dash that ends in the air would continue at dash speed.
+    // A knockback replaces that speed with the normal one.
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* target = GetTarget();
+        if (!target->IsAlive() || target->IsInWater())
+            return;
+
+        target->KnockbackFrom(target->GetPosition(), _wasMovingForward ? target->GetSpeed(MOVE_RUN) : 0.0f, 0.0f, 0.0f);
+    }
+
+    void Register() override
+    {
+        // The last effect that changes speed, normal speed and gravity are already restored when it is removed
+        SpellEffIndex speedEffect = m_scriptSpellId == SPELL_DH_FEL_RUSH_WATER_AIR ? EFFECT_9 : EFFECT_6;
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_fel_rush_momentum::HandleApply, speedEffect, SPELL_AURA_SET_SPEED, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_fel_rush_momentum::HandleRemove, speedEffect, SPELL_AURA_SET_SPEED, AURA_EFFECT_HANDLE_REAL);
+    }
+
+    bool _wasMovingForward = false;
+};
+
 // 232893 - Felblade
 class spell_dh_felblade : public SpellScript
 {
@@ -6648,6 +6679,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_fel_devastation);
     RegisterSpellScript(spell_dh_fel_flame_fortification);
     RegisterSpellScript(spell_dh_fel_rush_havoc);
+    RegisterSpellScript(spell_dh_fel_rush_momentum);
     RegisterSpellScript(spell_dh_felblade);
     RegisterSpellScript(spell_dh_felblade_charge);
     RegisterSpellScript(spell_dh_felblade_cooldown_reset_proc);
