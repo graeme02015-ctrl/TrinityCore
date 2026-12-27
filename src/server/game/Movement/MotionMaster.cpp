@@ -892,6 +892,16 @@ void MotionMaster::MoveJump(uint32 id, Position const& pos, std::variant<std::mo
 
     if (speedXY < 0.01f)
     {
+        // Jumping to the current position with a fixed move time: there is nothing to move but the landing spell still has to be cast
+        if (arrivalCast)
+        {
+            Milliseconds const* moveTime = std::get_if<Milliseconds>(&speedOrTime);
+            _owner->m_Events.AddEventAtOffset([owner = _owner, arrival = *arrivalCast]()
+            {
+                owner->CastSpell(ObjectAccessor::GetUnit(*owner, arrival.Target), arrival.SpellId, true);
+            }, moveTime ? *moveTime : 0ms);
+        }
+
         if (scriptResult)
             scriptResult.SetResult(MovementStopReason::Interrupted);
         return;
