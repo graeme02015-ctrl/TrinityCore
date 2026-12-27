@@ -5596,6 +5596,18 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(8, 0, 1239123, EFFECT_1, {}, {});
     });
 
+    // Fury of the Aldrachi
+    ApplySpellFix({ 444806 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Soul Cleave
+    ApplySpellFix({ 228478 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
     // Voidsurge
     ApplySpellFix({ 1246160 }, [](SpellInfo* spellInfo)
     {
