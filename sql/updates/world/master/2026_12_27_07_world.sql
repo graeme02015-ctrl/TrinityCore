@@ -1,0 +1,36 @@
+-- Havoc Demon Hunter: A Fire Inside, several Immolation Auras at the same time
+DELETE FROM `spell_script_names` WHERE `ScriptName` IN ('spell_dh_a_fire_inside', 'spell_dh_a_fire_inside_damage');
+DELETE FROM `spell_script_names` WHERE `spell_id` IN (427912,427913,427914,427915) AND `ScriptName` IN ('spell_dh_immolation_aura_initial_damage', 'spell_dh_ragefire', 'spell_dh_undying_embers');
+DELETE FROM `spell_script_names` WHERE `spell_id` IN (427904,427905,427906,427907,427908,427910,427911,427916) AND `ScriptName`='spell_dh_immolation_aura_havoc_talents';
+INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
+(258920, 'spell_dh_a_fire_inside'),
+(258921, 'spell_dh_a_fire_inside_damage'),
+(427904, 'spell_dh_a_fire_inside_damage'),
+(427905, 'spell_dh_a_fire_inside_damage'),
+(427906, 'spell_dh_a_fire_inside_damage'),
+(427907, 'spell_dh_a_fire_inside_damage'),
+(258922, 'spell_dh_a_fire_inside_damage'),
+(427908, 'spell_dh_a_fire_inside_damage'),
+(427910, 'spell_dh_a_fire_inside_damage'),
+(427911, 'spell_dh_a_fire_inside_damage'),
+(427916, 'spell_dh_a_fire_inside_damage'),
+(427912, 'spell_dh_immolation_aura_initial_damage'),
+(427913, 'spell_dh_immolation_aura_initial_damage'),
+(427914, 'spell_dh_immolation_aura_initial_damage'),
+(427915, 'spell_dh_immolation_aura_initial_damage'),
+(427912, 'spell_dh_ragefire'),
+(427913, 'spell_dh_ragefire'),
+(427914, 'spell_dh_ragefire'),
+(427915, 'spell_dh_ragefire'),
+(427912, 'spell_dh_undying_embers'),
+(427913, 'spell_dh_undying_embers'),
+(427914, 'spell_dh_undying_embers'),
+(427915, 'spell_dh_undying_embers'),
+(427904, 'spell_dh_immolation_aura_havoc_talents'),
+(427905, 'spell_dh_immolation_aura_havoc_talents'),
+(427906, 'spell_dh_immolation_aura_havoc_talents'),
+(427907, 'spell_dh_immolation_aura_havoc_talents'),
+(427908, 'spell_dh_immolation_aura_havoc_talents'),
+(427910, 'spell_dh_immolation_aura_havoc_talents'),
+(427911, 'spell_dh_immolation_aura_havoc_talents'),
+(427916, 'spell_dh_immolation_aura_havoc_talents');
