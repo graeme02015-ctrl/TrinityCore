@@ -2011,9 +2011,19 @@ class spell_warr_execute_sudden_death : public SpellScript
         // tell the strikes that they were made with Sudden Death
         PreventHitDefaultEffect(effIndex);
 
-        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
-        args.SetCustomArg(spell_warr_execute::TriggerArgs{ .SuddenDeath = true });
-        GetCaster()->CastSpell(GetHitUnit(), GetEffectInfo(effIndex).TriggerSpell, args);
+        // like Spell::EffectTriggerSpell, the strikes must not reach the client before this spell itself does
+        Unit* caster = GetCaster();
+        caster->m_Events.AddEventAtOffset([caster, targetGuid = GetHitUnit()->GetGUID(), castId = GetSpell()->m_castId, spellId = GetEffectInfo(effIndex).TriggerSpell]
+        {
+            Unit* target = ObjectAccessor::GetUnit(*caster, targetGuid);
+            if (!target)
+                return;
+
+            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+            args.SetOriginalCastId(castId);
+            args.SetCustomArg(spell_warr_execute::TriggerArgs{ .SuddenDeath = true });
+            caster->CastSpell(target, spellId, args);
+        }, 0ms);
     }
 
     void HandleAfterCast() const
@@ -3675,8 +3685,16 @@ class spell_warr_rampaging_ruin : public SpellScript
             PreventHitDefaultEffect(effIndex);
     }
 
+    // Improved Whirlwind also matches this spell, but only its strikes are allowed to hit additional targets
+    // otherwise every additional target gets its own full set of strikes
+    void PreventExtraTargets(std::list<WorldObject*>& targets) const
+    {
+        targets.clear();
+    }
+
     void Register() override
     {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_warr_rampaging_ruin::PreventExtraTargets, EFFECT_ALL, TARGET_UNIT_TARGET_ENEMY);
         OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
         OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
     }
