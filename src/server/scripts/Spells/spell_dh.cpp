@@ -5703,6 +5703,10 @@ class spell_dh_wounded_quarry : public AuraScript
         SpellEffectValue damage = _storedDamage;
         _storedDamage = 0;
 
+        // Ignores all caster modifiers except mastery (Havoc only)
+        if (AuraEffect const* demonicPresence = caster->GetAuraEffect(SPELL_DH_HAVOC_MASTERY, EFFECT_0))
+            AddPct(damage, demonicPresence->GetAmount());
+
         caster->CastSpell(marked, SPELL_DH_WOUNDED_QUARRY_DAMAGE, CastSpellExtraArgsInit{
             .TriggerFlags = AldrachiReaver::TriggerFlags,
             .TriggeringAura = aurEff,
