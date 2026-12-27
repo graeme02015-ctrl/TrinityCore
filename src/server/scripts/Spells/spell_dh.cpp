@@ -530,6 +530,132 @@ class spell_dh_first_blood_damage : public SpellScript
     }
 };
 
+namespace ImmolationAuras
+{
+    constexpr uint32 TalentAFireInside = 427775;
+
+    struct Slot
+    {
+        uint32 Aura;
+        uint32 InitialDamage;
+        uint32 PeriodicDamage;
+    };
+
+    // A Fire Inside allows several auras at the same time, every one of them has its own set of spells
+    constexpr std::array<Slot, 5> Slots =
+    { {
+        { .Aura = 258920, .InitialDamage = 258921, .PeriodicDamage = 258922 },
+        { .Aura = 427912, .InitialDamage = 427904, .PeriodicDamage = 427908 },
+        { .Aura = 427913, .InitialDamage = 427905, .PeriodicDamage = 427910 },
+        { .Aura = 427914, .InitialDamage = 427906, .PeriodicDamage = 427911 },
+        { .Aura = 427915, .InitialDamage = 427907, .PeriodicDamage = 427916 }
+    } };
+
+    Slot const* FindByAura(uint32 spellId)
+    {
+        auto itr = std::ranges::find(Slots, spellId, &Slot::Aura);
+        return itr != Slots.end() ? &*itr : nullptr;
+    }
+
+    Slot const* FindByDamage(uint32 spellId)
+    {
+        auto itr = std::ranges::find_if(Slots, [=](Slot const& slot) { return slot.InitialDamage == spellId || slot.PeriodicDamage == spellId; });
+        return itr != Slots.end() ? &*itr : nullptr;
+    }
+
+    // The first aura that isn't active, or the one that expires first if all of them are
+    uint32 SelectAura(Unit const* unit)
+    {
+        if (!unit->HasAura(TalentAFireInside))
+            return SPELL_DH_IMMOLATION_AURA;
+
+        uint32 shortestSpellId = SPELL_DH_IMMOLATION_AURA;
+        int32 shortestDuration = std::numeric_limits<int32>::max();
+        for (Slot const& slot : Slots)
+        {
+            Aura const* aura = unit->GetAura(slot.Aura);
+            if (!aura)
+                return slot.Aura;
+
+            if (aura->GetDuration() < shortestDuration)
+            {
+                shortestDuration = aura->GetDuration();
+                shortestSpellId = slot.Aura;
+            }
+        }
+
+        return shortestSpellId;
+    }
+
+    // True for casts of Immolation Aura that only trigger one of the additional auras, see spell_dh_a_fire_inside
+    bool IsReplaced(Spell const* spell)
+    {
+        return spell->GetSpellInfo()->Id == SPELL_DH_IMMOLATION_AURA && !spell->GetUnitTargetCountForEffect(EFFECT_0);
+    }
+}
+
+// 427775 - A Fire Inside (attached to 258920 - Immolation Aura)
+class spell_dh_a_fire_inside : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return std::ranges::all_of(ImmolationAuras::Slots, [](ImmolationAuras::Slot const& slot)
+        {
+            return ValidateSpellInfo({ slot.Aura, slot.InitialDamage, slot.PeriodicDamage });
+        });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(ImmolationAuras::TalentAFireInside);
+    }
+
+    void OnPrecast() override
+    {
+        _auraSpellId = ImmolationAuras::SelectAura(GetCaster());
+    }
+
+    void PreventEffect(WorldObject*& target) const
+    {
+        if (_auraSpellId != GetSpellInfo()->Id)
+            target = nullptr;
+    }
+
+    void HandleAfterCast() const
+    {
+        if (_auraSpellId != GetSpellInfo()->Id)
+            GetCaster()->CastSpell(GetCaster(), _auraSpellId, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD | TRIGGERED_DONT_REPORT_CAST_ERROR,
+                .TriggeringSpell = GetSpell()
+            });
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_dh_a_fire_inside::PreventEffect, EFFECT_ALL, TARGET_UNIT_CASTER);
+        AfterCast += SpellCastFn(spell_dh_a_fire_inside::HandleAfterCast);
+    }
+
+    uint32 _auraSpellId = SPELL_DH_IMMOLATION_AURA;
+};
+
+// 427775 - A Fire Inside (attached to the damage spells of Immolation Aura)
+class spell_dh_a_fire_inside_damage : public SpellScript
+{
+    bool Load() override
+    {
+        return GetCaster()->HasAura(ImmolationAuras::TalentAFireInside);
+    }
+
+    // Chaos damage instead of Fire. Without the physical part, which would let armor reduce it
+    void OnPrecast() override
+    {
+        GetSpell()->SetSpellSchoolMask(SPELL_SCHOOL_MASK_MAGIC);
+    }
+
+    void Register() override { }
+};
+
 // 1266316 - Burn It Out (attached to 258920 - Immolation Aura and 1241937 - Soul Immolation)
 class spell_dh_burn_it_out : public SpellScript
 {
@@ -545,6 +671,9 @@ class spell_dh_burn_it_out : public SpellScript
 
     void HandleBurnItOut() const
     {
+        if (ImmolationAuras::IsReplaced(GetSpell()))
+            return;
+
         GetCaster()->CastSpell(GetCaster(), SPELL_DH_BURN_IT_OUT_DISPEL, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
@@ -3207,6 +3336,9 @@ class spell_dh_soul_cleanse : public SpellScript
 
     void HandleSoulCleanse() const
     {
+        if (ImmolationAuras::IsReplaced(GetSpell()))
+            return;
+
         GetCaster()->CastSpell(GetCaster(), SPELL_DH_SOUL_CLEANSE_DISPEL, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
@@ -6188,7 +6320,11 @@ class spell_dh_immolation_aura_initial_damage : public SpellScript
 
     void HandleAfterCast() const
     {
-        GetCaster()->CastSpell(GetCaster(), SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE, CastSpellExtraArgsInit{
+        ImmolationAuras::Slot const* slot = ImmolationAuras::FindByAura(GetSpellInfo()->Id);
+        if (!slot || ImmolationAuras::IsReplaced(GetSpell()))
+            return;
+
+        GetCaster()->CastSpell(GetCaster(), slot->InitialDamage, CastSpellExtraArgsInit{
             .TriggerFlags = HavocTalents::TriggerFlags,
             .TriggeringSpell = GetSpell()
         });
@@ -6257,8 +6393,9 @@ class spell_dh_immolation_aura_havoc_talents : public SpellScript
 
         // The initial damage already counts as the first step
         uint32 steps = 1;
-        if (GetSpellInfo()->Id != SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE)
-            if (AuraEffect const* immolationAura = GetCaster()->GetAuraEffect(SPELL_DH_IMMOLATION_AURA, EFFECT_0))
+        ImmolationAuras::Slot const* slot = ImmolationAuras::FindByDamage(GetSpellInfo()->Id);
+        if (slot && slot->PeriodicDamage == GetSpellInfo()->Id)
+            if (AuraEffect const* immolationAura = GetCaster()->GetAuraEffect(slot->Aura, EFFECT_0))
                 steps += immolationAura->GetTickNumber();
 
         AddPct(pctMod, std::min<SpellEffectValue>(growingInferno->GetAmount() * steps, MaxGrowingInfernoPct));
@@ -6281,7 +6418,8 @@ class spell_dh_immolation_aura_havoc_talents : public SpellScript
         if (!storedPct || !maxCrits || _crits >= maxCrits->GetAmountAsInt())
             return;
 
-        if (Aura const* immolationAura = caster->GetAura(SPELL_DH_IMMOLATION_AURA))
+        ImmolationAuras::Slot const* slot = ImmolationAuras::FindByDamage(GetSpellInfo()->Id);
+        if (Aura const* immolationAura = slot ? caster->GetAura(slot->Aura) : nullptr)
         {
             if (spell_dh_ragefire* script = immolationAura->GetScript<spell_dh_ragefire>())
             {
@@ -6770,21 +6908,21 @@ class spell_dh_demonsurge_form : public AuraScript
         if (!target->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
             return;
 
-        // The leap of Metamorphosis disables abilities for 1 second and starts right after this aura is applied
-        // Explode after landing in that case
+        // The leap of Metamorphosis makes the caster immune to all schools for 1 second, including own spells
+        // It starts right after this aura is applied. Explode after landing in that case
         target->m_Events.AddEventAtOffset([target]
         {
-            if (target->HasAura(SPELL_DH_METAMORPHOSIS_LEAP))
-                target->m_Events.AddEventAtOffset([target] { InduceDemonsurge(target); }, 500ms);
+            if (Aura const* leap = target->GetAura(SPELL_DH_METAMORPHOSIS_LEAP))
+                target->m_Events.AddEventAtOffset([target] { InduceDemonsurge(target, SPELL_DH_DEMONSURGE_DAMAGE); }, Milliseconds(leap->GetDuration()) + 100ms);
             else
-                InduceDemonsurge(target);
+                InduceDemonsurge(target, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY);
         }, 1ms);
     }
 
-    static void InduceDemonsurge(Unit* target)
+    static void InduceDemonsurge(Unit* target, uint32 spellId)
     {
         if (target->IsAlive() && target->HasAura(SPELL_DH_METAMORPHOSIS_TRANSFORM))
-            target->CastSpell(target, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY, CastSpellExtraArgsInit{
+            target->CastSpell(target, spellId, CastSpellExtraArgsInit{
                 .TriggerFlags = HavocTalents::TriggerFlags | TRIGGERED_IGNORE_CASTER_AURAS
             });
     }
@@ -6989,7 +7127,7 @@ class spell_dh_undying_embers : public AuraScript
             return;
 
         Unit* target = GetTarget();
-        AuraEffect const* chance = target->GetAuraEffect(SPELL_DH_UNDYING_EMBERS_TALENT, GetId() == SPELL_DH_IMMOLATION_AURA ? EFFECT_0 : EFFECT_1);
+        AuraEffect const* chance = target->GetAuraEffect(SPELL_DH_UNDYING_EMBERS_TALENT, ImmolationAuras::FindByAura(GetId()) ? EFFECT_0 : EFFECT_1);
         if (!chance || !roll_chance(chance->GetAmount()))
             return;
 
@@ -6997,7 +7135,7 @@ class spell_dh_undying_embers : public AuraScript
         target->m_Events.AddEventAtOffset([target, spellId = GetId()]
         {
             if (target->IsAlive())
-                target->AddAura(spellId, target);
+                target->AddAura(ImmolationAuras::FindByAura(spellId) ? ImmolationAuras::SelectAura(target) : spellId, target);
         }, 300ms);
     }
 
@@ -7036,6 +7174,8 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_blade_dance);
     RegisterSpellScript(spell_dh_blade_dance_damage);
     RegisterSpellScript(spell_dh_first_blood_damage);
+    RegisterSpellScript(spell_dh_a_fire_inside);
+    RegisterSpellScript(spell_dh_a_fire_inside_damage);
     RegisterSpellScript(spell_dh_burn_it_out);
     RegisterSpellScript(spell_dh_burning_hatred);
     RegisterSpellScript(spell_dh_calcified_spikes);
