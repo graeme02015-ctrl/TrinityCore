@@ -345,6 +345,8 @@ struct dtNavMeshParams
 	int maxPolys;					///< The maximum number of polygons each tile can contain.
 };
 
+struct dtPortalEdge;
+
 /// A navigation mesh based on tiles of convex polygons.
 /// @ingroup detour
 class dtNavMesh
@@ -639,6 +641,11 @@ private:
 	/// Returns all polygons in neighbour tile based on portal defined by the segment.
 	int findConnectingPolys(const float* va, const float* vb,
 							const dtMeshTile* tile, int side,
+							dtPolyRef* con, float* conarea, int maxcon) const;
+	/// Trinity: same as above, using the already collected edges of the neighbour tile.
+	int findConnectingPolys(const float* va, const float* vb,
+							const dtMeshTile* tile, int side,
+							const dtPortalEdge* edges, int nedges,
 							dtPolyRef* con, float* conarea, int maxcon) const;
 	
 	/// Builds internal polygons links for a tile.

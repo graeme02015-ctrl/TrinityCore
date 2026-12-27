@@ -111,6 +111,43 @@ static void calcSlabEndPoints(const float* va, const float* vb, float* bmin, flo
 	}
 }
 
+/// Trinity: edge of a tile polygon that can connect to the neighbour tile on one side.
+/// The values findConnectingPolys needs are stored to avoid scanning all polygons of the tile for every edge.
+struct dtPortalEdge
+{
+	float bmin[2], bmax[2];	///< Slab end points.
+	float pos;				///< Slab coordinate.
+	int poly;				///< Index of the polygon that has this edge.
+};
+
+/// Trinity: collects the edges of @p tile that point to @p side, ordered by polygon and edge index.
+/// Returns the number of edges. Nothing is stored when @p edges is null.
+static int collectPortalEdges(const dtMeshTile* tile, const int side, dtPortalEdge* edges)
+{
+	const unsigned short m = DT_EXT_LINK | (unsigned short)side;
+	int n = 0;
+	for (int i = 0; i < tile->header->polyCount; ++i)
+	{
+		const dtPoly* poly = &tile->polys[i];
+		const int nv = poly->vertCount;
+		for (int j = 0; j < nv; ++j)
+		{
+			if (poly->neis[j] != m) continue;
+
+			if (edges)
+			{
+				const float* vc = &tile->verts[poly->verts[j]*3];
+				const float* vd = &tile->verts[poly->verts[(j+1) % nv]*3];
+				calcSlabEndPoints(vc,vd, edges[n].bmin,edges[n].bmax, side);
+				edges[n].pos = getSlabCoord(vc, side);
+				edges[n].poly = i;
+			}
+			n++;
+		}
+	}
+	return n;
+}
+
 inline int computeTileHash(int x, int y, const int mask)
 {
 	const unsigned int h1 = 0x8da6b343; // Large multiplicative constants;
@@ -350,6 +387,44 @@ int dtNavMesh::findConnectingPolys(const float* va, const float* vb,
 	return n;
 }
 
+/// Trinity: same result as the overload above, but only checks the edges found by collectPortalEdges.
+int dtNavMesh::findConnectingPolys(const float* va, const float* vb,
+								   const dtMeshTile* tile, int side,
+								   const dtPortalEdge* edges, int nedges,
+								   dtPolyRef* con, float* conarea, int maxcon) const
+{
+	float amin[2], amax[2];
+	calcSlabEndPoints(va, vb, amin, amax, side);
+	const float apos = getSlabCoord(va, side);
+
+	const dtPolyRef base = getPolyRefBase(tile);
+	int n = 0;
+	int lastPoly = -1;
+
+	for (int i = 0; i < nedges && n < maxcon; ++i)
+	{
+		const dtPortalEdge& edge = edges[i];
+
+		// Each polygon is returned only once.
+		if (edge.poly == lastPoly) continue;
+
+		// Segments are not close enough.
+		if (dtAbs(apos-edge.pos) > 0.01f)
+			continue;
+
+		// Check if the segments touch.
+		if (!overlapSlabs(amin,amax, edge.bmin,edge.bmax, 0.01f, tile->header->walkableClimb)) continue;
+
+		// Add return value.
+		conarea[n*2+0] = dtMax(amin[0], edge.bmin[0]);
+		conarea[n*2+1] = dtMin(amax[0], edge.bmax[0]);
+		con[n] = base | (dtPolyRef)edge.poly;
+		n++;
+		lastPoly = edge.poly;
+	}
+	return n;
+}
+
 void dtNavMesh::unconnectLinks(dtMeshTile* tile, dtMeshTile* target)
 {
 	if (!tile || !target) return;
@@ -388,6 +463,20 @@ void dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
 {
 	if (!tile) return;
 	
+	// Trinity: collect the edges of the target tile once instead of scanning all its polygons for every edge of this tile.
+	dtPortalEdge* targetEdges = 0;
+	int ntargetEdges = 0;
+	if (target && side != -1)
+	{
+		ntargetEdges = collectPortalEdges(target, dtOppositeTile(side), 0);
+		if (!ntargetEdges)
+			return;
+
+		targetEdges = (dtPortalEdge*)dtAlloc(sizeof(dtPortalEdge)*ntargetEdges, DT_ALLOC_TEMP);
+		if (targetEdges)
+			collectPortalEdges(target, dtOppositeTile(side), targetEdges);
+	}
+
 	// Connect border links.
 	for (int i = 0; i < tile->header->polyCount; ++i)
 	{
@@ -412,7 +501,9 @@ void dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
 			const float* vb = &tile->verts[poly->verts[(j+1) % nv]*3];
 			dtPolyRef nei[4];
 			float neia[4*2];
-			int nnei = findConnectingPolys(va,vb, target, dtOppositeTile(dir), nei,neia,4);
+			int nnei = targetEdges
+				? findConnectingPolys(va,vb, target, dtOppositeTile(dir), targetEdges,ntargetEdges, nei,neia,4)
+				: findConnectingPolys(va,vb, target, dtOppositeTile(dir), nei,neia,4);
 			for (int k = 0; k < nnei; ++k)
 			{
 				unsigned int idx = allocLink(tile);
@@ -449,6 +540,8 @@ void dtNavMesh::connectExtLinks(dtMeshTile* tile, dtMeshTile* target, int side)
 			}
 		}
 	}
+
+	dtFree(targetEdges);
 }
 
 void dtNavMesh::connectExtOffMeshLinks(dtMeshTile* tile, dtMeshTile* target, int side)
