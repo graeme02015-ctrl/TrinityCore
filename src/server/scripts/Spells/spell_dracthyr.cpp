@@ -19,7 +19,7 @@
  * Scripts for the racial abilities of dracthyr: Soar, Visage, Chosen Identity and Battle Visage.
  *
  * Forms work like the ones of worgen: the client shows the dracthyr model while Altered Form (97709) is applied
- * and the visage (ChrRaces::UnalteredVisualRaceID) while it is not.
+ * and the visage (ChrRaces::UnalteredVisualRaceID) while it is not. The display id has to match the form.
  */
 
 #include "ScriptMgr.h"
@@ -71,6 +71,16 @@ bool IsInVisage(Unit const* unit)
     return !unit->HasAura(SPELL_DRACTHYR_ALTERED_FORM);
 }
 
+// Player::InitDisplayIds selects the model that belongs to the current form
+void UpdateFormDisplay(Unit* unit)
+{
+    if (Player* player = unit->ToPlayer(); player && IsDracthyr(player))
+    {
+        player->InitDisplayIds();
+        player->RestoreDisplayId(player->IsMounted());
+    }
+}
+
 void AssumeDracthyrForm(Unit* unit)
 {
     // the regeneration aura is also applied to party members, remove only our own
@@ -79,6 +89,8 @@ void AssumeDracthyrForm(Unit* unit)
     // Basepoints 1 for this aura control whether to trigger transform transition animation or not.
     if (IsInVisage(unit))
         unit->CastSpell(unit, SPELL_DRACTHYR_ALTERED_FORM, CastSpellExtraArgs(TRIGGERED_FULL_MASK).AddSpellMod(SPELLVALUE_BASE_POINT0, 1));
+
+    UpdateFormDisplay(unit);
 }
 
 void AssumeVisage(Unit* unit)
@@ -87,6 +99,8 @@ void AssumeVisage(Unit* unit)
 
     if (!unit->HasAura(SPELL_DRACTHYR_VISAGE_AURA, unit->GetGUID()))
         unit->CastSpell(unit, SPELL_DRACTHYR_VISAGE_AURA, TRIGGERED_FULL_MASK);
+
+    UpdateFormDisplay(unit);
 }
 
 // Dracthyr form can't be left while one of its abilities is in use
@@ -480,6 +494,8 @@ public:
         player->RemoveAurasDueToSpell(SPELL_DRACTHYR_OLD_FLIGHT);
         player->RemoveAurasDueToSpell(SPELL_DRACTHYR_OLD_FLIGHT_SPEED);
         UpdateVisageAura(player);
+        // auras are loaded after the display id
+        UpdateFormDisplay(player);
     }
 
     void OnMapChanged(Player* player) override
