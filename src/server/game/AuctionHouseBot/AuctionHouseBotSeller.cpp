@@ -902,6 +902,8 @@ void AuctionBotSeller::AddNewAuctions(SellerConfiguration& config)
         auction.StartTime = GameTime::GetSystemTime();
         auction.EndTime = auction.StartTime + Hours(urand(config.GetMinTime(), config.GetMaxTime()));
 
+        // auctions without items in database are deleted at next startup
+        item->SaveToDB(trans);
         auctionHouse->AddAuction(trans, std::move(auction));
 
         ++count;
