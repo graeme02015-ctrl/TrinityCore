@@ -3685,8 +3685,16 @@ class spell_warr_rampaging_ruin : public SpellScript
             PreventHitDefaultEffect(effIndex);
     }
 
+    // Improved Whirlwind also matches this spell, but only its strikes are allowed to hit additional targets
+    // otherwise every additional target gets its own full set of strikes
+    void PreventExtraTargets(std::list<WorldObject*>& targets) const
+    {
+        targets.clear();
+    }
+
     void Register() override
     {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_warr_rampaging_ruin::PreventExtraTargets, EFFECT_ALL, TARGET_UNIT_TARGET_ENEMY);
         OnEffectLaunch += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
         OnEffectLaunchTarget += SpellEffectFn(spell_warr_rampaging_ruin::HandleAreaDamage, EFFECT_5, SPELL_EFFECT_TRIGGER_SPELL);
     }
