@@ -109,7 +109,10 @@ enum DemonHunterSpells
     SPELL_DH_ERADICATE_DAMAGE_METAMORPHOSIS        = 1279200,
     SPELL_DH_ERADICATE_ENABLER                     = 1239524,
     SPELL_DH_ERADICATE_TALENT                      = 1226033,
+    SPELL_DH_EMPOWERED_EYE_BEAM_BUFF               = 1271144,
+    SPELL_DH_EMPOWERED_EYE_BEAM_DAMAGE             = 1287949,
     SPELL_DH_ESSENCE_BREAK_DEBUFF                  = 320338,
+    SPELL_DH_ETERNAL_HUNT_TALENT_2                 = 1270900,
     SPELL_DH_EYE_BEAM                              = 198013,
     SPELL_DH_EYE_BEAM_DAMAGE                       = 198030,
     SPELL_DH_EYE_OF_LEOTHERAS_DMG                  = 206650,
@@ -1565,13 +1568,13 @@ class spell_dh_eye_beam : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_EYE_BEAM_DAMAGE });
+        return ValidateSpellInfo({ SPELL_DH_EYE_BEAM_DAMAGE, SPELL_DH_EMPOWERED_EYE_BEAM_BUFF, SPELL_DH_EMPOWERED_EYE_BEAM_DAMAGE });
     }
 
     void HandleEffectPeriodic(AuraEffect const* aurEff) const
     {
         if (Unit* caster = GetCaster())
-            caster->CastSpell(nullptr, SPELL_DH_EYE_BEAM_DAMAGE, CastSpellExtraArgsInit{
+            caster->CastSpell(nullptr, caster->HasAura(SPELL_DH_EMPOWERED_EYE_BEAM_BUFF) ? SPELL_DH_EMPOWERED_EYE_BEAM_DAMAGE : SPELL_DH_EYE_BEAM_DAMAGE, CastSpellExtraArgsInit{
                 .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
                 .TriggeringAura = aurEff
             });
@@ -3379,11 +3382,15 @@ struct at_dh_the_hunt : public AreaTriggerAI
         if (Player* player = Object::ToPlayer(at->GetCaster()))
             if (player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer)
                 _damageSpellId = SPELL_DH_THE_HUNT_DAMAGE_DEVOURER;
+
+        if (Unit const* caster = at->GetCaster())
+            if (AuraEffect const* additionalTargets = caster->GetAuraEffect(SPELL_DH_ETERNAL_HUNT_TALENT_2, EFFECT_2))
+                _maxUnits += additionalTargets->GetAmountAsInt();
     }
 
     void OnUnitEnter(Unit* unit) override
     {
-        if (_unitsEntered == 5)
+        if (_unitsEntered >= _maxUnits)
             return;
 
         if (Unit* caster = at->GetCaster())
@@ -3399,6 +3406,7 @@ struct at_dh_the_hunt : public AreaTriggerAI
 private:
     uint32 _damageSpellId = SPELL_DH_THE_HUNT_DAMAGE_HAVOC;
     uint32 _unitsEntered = 0;
+    uint32 _maxUnits = 5;
 };
 
 // 444931 - Unhindered Assault
@@ -5593,6 +5601,866 @@ class spell_dh_wounded_quarry : public AuraScript
     TimePoint _nextTrigger;
 };
 
+/*
+ * Havoc talents
+ * Values and timings not found in spell data follow SimulationCraft
+ */
+enum DemonHunterHavocTalentSpells
+{
+    SPELL_DH_BLIND_FURY_TALENT                     = 203550,
+    SPELL_DH_CHAOTIC_DISPOSITION_DAMAGE            = 428493,
+    SPELL_DH_ESSENCE_BREAK_EXTRA_DAMAGE            = 1245759,
+    SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF         = 1271092,
+    SPELL_DH_ETERNAL_HUNT_TALENT_1                 = 1270898,
+    SPELL_DH_ETERNAL_HUNT_TALENT_3                 = 1270901,
+    SPELL_DH_EXERGY_BUFF                           = 208628,
+    SPELL_DH_EXERGY_TALENT                         = 206476,
+    SPELL_DH_FURIOUS_THROWS_DAMAGE                 = 393035,
+    SPELL_DH_GLAIVE_TEMPEST_AREATRIGGER            = 342817,
+    SPELL_DH_GLAIVE_TEMPEST_TALENT                 = 1244557,
+    SPELL_DH_GROWING_INFERNO_TALENT                = 390158,
+    SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE        = 258921,
+    SPELL_DH_IMMOLATION_AURA_RANK_2                = 320364,
+    SPELL_DH_INERTIA_BUFF                          = 427641,
+    SPELL_DH_INERTIA_TALENT                        = 427640,
+    SPELL_DH_INERTIA_TRIGGER                       = 1215159,
+    SPELL_DH_INITIATIVE_BUFF                       = 391215,
+    SPELL_DH_INITIATIVE_TALENT                     = 388108,
+    SPELL_DH_ISOLATED_PREY_TALENT                  = 388113,
+    SPELL_DH_RAGEFIRE_DAMAGE                       = 390197,
+    SPELL_DH_RAGEFIRE_TALENT                       = 388107,
+    SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT           = 389977,
+    SPELL_DH_SCREAMING_BRUTALITY_TALENT            = 1220506,
+    SPELL_DH_SOULSCAR_DOT                          = 390181,
+    SPELL_DH_SOULSCAR_TALENT                       = 388106,
+    SPELL_DH_THE_HUNT_CHARGE_DAMAGE                = 370966,
+    SPELL_DH_THROW_GLAIVE_DAMAGE                   = 337819,
+    SPELL_DH_UNBOUND_CHAOS_BUFF                    = 347462,
+    SPELL_DH_UNBOUND_CHAOS_TALENT                  = 347461
+};
+
+namespace HavocTalents
+{
+    TriggerCastFlags constexpr TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR;
+
+    // Marks the extra Chaos Strike of Relentless Onslaught
+    struct RelentlessOnslaughtArgs { };
+
+    // Marks glaives thrown by Screaming Brutality
+    struct ThrowGlaiveArgs
+    {
+        SpellEffectValue DamagePct = 100;
+    };
+
+    void CastDelayed(Unit* caster, Unit const* target, uint32 spellId, Milliseconds delay, std::any customArg = {})
+    {
+        caster->m_Events.AddEventAtOffset([caster, targetGuid = target->GetGUID(), spellId, customArg = std::move(customArg)]
+        {
+            if (Unit* target = ObjectAccessor::GetUnit(*caster, targetGuid); target && target->IsAlive())
+                caster->CastSpell(target, spellId, CastSpellExtraArgsInit{ .TriggerFlags = TriggerFlags, .CustomArg = customArg });
+        }, delay);
+    }
+
+    // Applies a buff, adding what was left of the previous one up to a limit
+    void CastExtendingBuff(Unit* caster, uint32 spellId, Milliseconds maxDuration, Spell const* triggeringSpell)
+    {
+        int32 remaining = 0;
+        if (Aura const* previous = caster->GetAura(spellId))
+            remaining = std::max(previous->GetDuration(), 0);
+
+        caster->CastSpell(caster, spellId, CastSpellExtraArgsInit{ .TriggerFlags = TriggerFlags, .TriggeringSpell = triggeringSpell });
+
+        if (!remaining)
+            return;
+
+        if (Aura* buff = caster->GetAura(spellId))
+        {
+            int32 duration = std::min<int32>(buff->GetSpellInfo()->GetDuration() + remaining, maxDuration.count());
+            buff->SetMaxDuration(duration);
+            buff->SetDuration(duration);
+        }
+    }
+}
+
+// 320338 - Essence Break (debuff)
+// Limits the extra damage to once per second for each target
+class spell_dh_essence_break_debuff : public AuraScript
+{
+public:
+    bool TryTriggerDamage()
+    {
+        TimePoint now = GameTime::Now();
+        if (now < _nextTrigger)
+            return false;
+
+        _nextTrigger = now + 1s;
+        return true;
+    }
+
+private:
+    void Register() override
+    {
+    }
+
+    TimePoint _nextTrigger = TimePoint::min();
+};
+
+// 258860 - Essence Break (attached to 199547, 222031 - Chaos Strike, 201428, 227518 - Annihilation, 199552, 200685 - Blade Dance
+// and 210153, 210155 - Death Sweep)
+class spell_dh_essence_break_extra_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_ESSENCE_BREAK_DEBUFF, SPELL_DH_ESSENCE_BREAK_EXTRA_DAMAGE });
+    }
+
+    void HandleAfterHit() const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        if (!target || !target->IsAlive() || GetHitDamage() <= 0)
+            return;
+
+        Aura* debuff = target->GetAura(SPELL_DH_ESSENCE_BREAK_DEBUFF, caster->GetGUID());
+        if (!debuff)
+            return;
+
+        spell_dh_essence_break_debuff* script = debuff->GetScript<spell_dh_essence_break_debuff>();
+        if (!script || !script->TryTriggerDamage())
+            return;
+
+        caster->CastSpell(target, SPELL_DH_ESSENCE_BREAK_EXTRA_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_essence_break_extra_damage::HandleAfterHit);
+    }
+};
+
+// 389977 - Relentless Onslaught (attached to the off hand hits 199547 - Chaos Strike and 201428 - Annihilation)
+class spell_dh_relentless_onslaught : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT, SPELL_DH_CHAOS_STRIKE_MH, SPELL_DH_CHAOS_STRIKE_OH, SPELL_DH_ANNIHILATION_MH, SPELL_DH_ANNIHILATION_OH });
+    }
+
+    bool Load() override
+    {
+        // Cannot trigger itself
+        return GetCaster()->HasAura(SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT) && GetSpell()->m_customArg.type() != typeid(HavocTalents::RelentlessOnslaughtArgs);
+    }
+
+    void HandleAfterHit() const
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        AuraEffect const* chance = caster->GetAuraEffect(SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT, EFFECT_0);
+        if (!target || !target->IsAlive() || !chance || caster->GetSpellHistory()->HasCooldown(SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT) || !roll_chance(chance->GetAmount()))
+            return;
+
+        caster->GetSpellHistory()->AddCooldown(SPELL_DH_RELENTLESS_ONSLAUGHT_TALENT, 0, 1s);
+
+        bool isTransformed = GetSpellInfo()->Id == SPELL_DH_ANNIHILATION_OH;
+        HavocTalents::CastDelayed(caster, target, isTransformed ? SPELL_DH_ANNIHILATION_MH : SPELL_DH_CHAOS_STRIKE_MH, 300ms, HavocTalents::RelentlessOnslaughtArgs());
+        HavocTalents::CastDelayed(caster, target, isTransformed ? SPELL_DH_ANNIHILATION_OH : SPELL_DH_CHAOS_STRIKE_OH, 600ms, HavocTalents::RelentlessOnslaughtArgs());
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_relentless_onslaught::HandleAfterHit);
+    }
+};
+
+// 203550 - Blind Fury (attached to 198013 - Eye Beam)
+class spell_dh_blind_fury : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BLIND_FURY_TALENT, EFFECT_2 } });
+    }
+
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        // Fury generated every 5 seconds
+        if (Unit const* caster = GetCaster())
+            if (AuraEffect const* blindFury = caster->GetAuraEffect(SPELL_DH_BLIND_FURY_TALENT, EFFECT_2))
+                amount = blindFury->GetAmount();
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_blind_fury::CalculateAmount, EFFECT_3, SPELL_AURA_MOD_POWER_REGEN);
+    }
+};
+
+// 206476 - Exergy (attached to 198793 - Vengeful Retreat and 370965 - The Hunt)
+class spell_dh_exergy : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_EXERGY_BUFF })
+            && ValidateSpellEffect({ { SPELL_DH_EXERGY_TALENT, EFFECT_1 } });
+    }
+
+    void HandleAfterCast() const
+    {
+        if (AuraEffect const* maxDuration = GetCaster()->GetAuraEffect(SPELL_DH_EXERGY_TALENT, EFFECT_1))
+            HavocTalents::CastExtendingBuff(GetCaster(), SPELL_DH_EXERGY_BUFF, Milliseconds(maxDuration->GetAmountAsInt()), GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_exergy::HandleAfterCast);
+    }
+};
+
+// 427640 - Inertia (attached to 198793 - Vengeful Retreat and 370965 - The Hunt)
+class spell_dh_inertia : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_INERTIA_TALENT, SPELL_DH_INERTIA_TRIGGER });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_INERTIA_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->CastSpell(GetCaster(), SPELL_DH_INERTIA_TRIGGER, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_inertia::HandleAfterCast);
+    }
+};
+
+// 1215159 - Inertia (attached to 195072 - Fel Rush and 232893 - Felblade)
+class spell_dh_inertia_consume : public SpellScript
+{
+    static constexpr Milliseconds MaxDuration = 10s;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_INERTIA_TRIGGER, SPELL_DH_INERTIA_BUFF });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (!caster->HasAura(SPELL_DH_INERTIA_TRIGGER))
+            return;
+
+        caster->RemoveAurasDueToSpell(SPELL_DH_INERTIA_TRIGGER);
+        HavocTalents::CastExtendingBuff(caster, SPELL_DH_INERTIA_BUFF, MaxDuration, GetSpell());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_inertia_consume::HandleAfterCast);
+    }
+};
+
+// 347461 - Unbound Chaos (attached to 198793 - Vengeful Retreat and 370965 - The Hunt)
+class spell_dh_unbound_chaos : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_UNBOUND_CHAOS_BUFF })
+            && ValidateSpellEffect({ { SPELL_DH_UNBOUND_CHAOS_TALENT, EFFECT_1 } });
+    }
+
+    void HandleAfterCast() const
+    {
+        if (AuraEffect const* damageBonus = GetCaster()->GetAuraEffect(SPELL_DH_UNBOUND_CHAOS_TALENT, EFFECT_1))
+            GetCaster()->CastSpell(GetCaster(), SPELL_DH_UNBOUND_CHAOS_BUFF, CastSpellExtraArgsInit{
+                .TriggerFlags = HavocTalents::TriggerFlags,
+                .TriggeringSpell = GetSpell(),
+                .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, damageBonus->GetAmount() } }
+            });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_unbound_chaos::HandleAfterCast);
+    }
+};
+
+// 347462 - Unbound Chaos (attached to 192611 - Fel Rush and 213243 - Felblade)
+class spell_dh_unbound_chaos_damage : public SpellScript
+{
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (AuraEffect const* unboundChaos = GetCaster()->GetAuraEffect(SPELL_DH_UNBOUND_CHAOS_BUFF, EFFECT_0))
+            AddPct(pctMod, unboundChaos->GetAmount());
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->RemoveAurasDueToSpell(SPELL_DH_UNBOUND_CHAOS_BUFF);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_unbound_chaos_damage::HandleDamage);
+        AfterCast += SpellCastFn(spell_dh_unbound_chaos_damage::HandleAfterCast);
+    }
+};
+
+// 388108 - Initiative
+class spell_dh_initiative : public AuraScript
+{
+public:
+    void ResetEnemies() { _knownEnemies.clear(); }
+
+private:
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_INITIATIVE_BUFF });
+    }
+
+    // Every enemy counts once per combat, no matter who dealt damage first
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
+    {
+        PreventDefaultAction();
+
+        Unit* target = GetTarget();
+        Unit const* attacker = eventInfo.GetActor();
+        bool isAttacker = attacker == target;
+        Unit const* enemy = isAttacker ? eventInfo.GetActionTarget() : attacker;
+        if (!enemy || enemy == target || !_knownEnemies.insert(enemy->GetGUID()).second || !isAttacker)
+            return;
+
+        target->CastSpell(target, SPELL_DH_INITIATIVE_BUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringAura = aurEff
+        });
+    }
+
+    void HandleCombat(bool isNowInCombat)
+    {
+        if (!isNowInCombat)
+            ResetEnemies();
+    }
+
+    void Register() override
+    {
+        OnEffectProc += AuraEffectProcFn(spell_dh_initiative::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_initiative::HandleCombat);
+    }
+
+    std::set<ObjectGuid> _knownEnemies;
+};
+
+// 388108 - Initiative (attached to 198793 - Vengeful Retreat)
+class spell_dh_initiative_vengeful_retreat : public SpellScript
+{
+    // Before the damage of Vengeful Retreat, so that it can trigger Initiative
+    void HandleOnCast() const
+    {
+        if (Aura const* initiative = GetCaster()->GetAura(SPELL_DH_INITIATIVE_TALENT))
+            if (spell_dh_initiative* script = initiative->GetScript<spell_dh_initiative>())
+                script->ResetEnemies();
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_dh_initiative_vengeful_retreat::HandleOnCast);
+    }
+};
+
+// 388106 - Soulscar (attached to 337819, 393035 - Throw Glaive and 442294 - Reaver's Glaive)
+class spell_dh_soulscar : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_SOULSCAR_TALENT, EFFECT_0 }, { SPELL_DH_SOULSCAR_DOT, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_SOULSCAR_DOT, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+    }
+
+    // The core adds what is left of the previous damage over time effect to the new one
+    void HandleAfterHit() const
+    {
+        Unit* target = GetHitUnit();
+        AuraEffect const* soulscar = GetCaster()->GetAuraEffect(SPELL_DH_SOULSCAR_TALENT, EFFECT_0);
+        if (!target || !target->IsAlive() || !soulscar || GetHitDamage() <= 0)
+            return;
+
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_SOULSCAR_DOT, GetCastDifficulty())->GetEffect(EFFECT_0);
+        SpellEffectValue amount = CalculatePct(SpellEffectValue(GetHitDamage()), soulscar->GetAmount()) / dot.GetPeriodicTickCount();
+        GetCaster()->CastSpell(target, SPELL_DH_SOULSCAR_DOT, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell(),
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, amount } }
+        });
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_soulscar::HandleAfterHit);
+    }
+};
+
+// 320364 - Immolation Aura (Rank 2) (attached to 258920 - Immolation Aura)
+class spell_dh_immolation_aura_initial_damage : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_IMMOLATION_AURA_RANK_2, SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_IMMOLATION_AURA_RANK_2);
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->CastSpell(GetCaster(), SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_immolation_aura_initial_damage::HandleAfterCast);
+    }
+};
+
+// 388107 - Ragefire (attached to 258920 - Immolation Aura)
+class spell_dh_ragefire : public AuraScript
+{
+public:
+    void AddDamage(SpellEffectValue damage) { _storedDamage += damage; }
+
+private:
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_RAGEFIRE_DAMAGE });
+    }
+
+    void HandleExplosion(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        SpellEffectValue damage = std::exchange(_storedDamage, 0);
+        Unit* target = GetTarget();
+        if (damage <= 0 || !target->IsAlive())
+            return;
+
+        target->m_Events.AddEventAtOffset([target, damage]
+        {
+            target->CastSpell(target, SPELL_DH_RAGEFIRE_DAMAGE, CastSpellExtraArgsInit{
+                .TriggerFlags = HavocTalents::TriggerFlags,
+                .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, damage } }
+            });
+        }, 200ms);
+    }
+
+    void Register() override
+    {
+        // Casting Immolation Aura again also releases the gathered damage
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_ragefire::HandleExplosion, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAPPLY);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_ragefire::HandleExplosion, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
+    }
+
+    SpellEffectValue _storedDamage = 0;
+};
+
+// 390158 - Growing Inferno, 388113 - Isolated Prey and 388107 - Ragefire (attached to 258921, 258922 - Immolation Aura)
+class spell_dh_immolation_aura_havoc_talents : public SpellScript
+{
+    static constexpr uint32 MaxGrowingInfernoPct = 100;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_GROWING_INFERNO_TALENT, SPELL_DH_ISOLATED_PREY_TALENT, SPELL_DH_IMMOLATION_AURA })
+            && ValidateSpellEffect({ { SPELL_DH_RAGEFIRE_TALENT, EFFECT_1 } });
+    }
+
+    void HandleGrowingInferno(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        AuraEffect const* growingInferno = GetCaster()->GetAuraEffect(SPELL_DH_GROWING_INFERNO_TALENT, EFFECT_0);
+        if (!growingInferno)
+            return;
+
+        // The initial damage already counts as the first step
+        uint32 steps = 1;
+        if (GetSpellInfo()->Id != SPELL_DH_IMMOLATION_AURA_INITIAL_DAMAGE)
+            if (AuraEffect const* immolationAura = GetCaster()->GetAuraEffect(SPELL_DH_IMMOLATION_AURA, EFFECT_0))
+                steps += immolationAura->GetTickNumber();
+
+        AddPct(pctMod, std::min<SpellEffectValue>(growingInferno->GetAmount() * steps, MaxGrowingInfernoPct));
+    }
+
+    void HandleIsolatedPrey(Unit const* /*victim*/, float& critChance) const
+    {
+        if (GetCaster()->HasAura(SPELL_DH_ISOLATED_PREY_TALENT) && GetUnitTargetCountForEffect(EFFECT_0) == 1)
+            critChance = 100.0f;
+    }
+
+    void HandleRagefire()
+    {
+        if (!IsHitCrit() || GetHitDamage() <= 0)
+            return;
+
+        Unit const* caster = GetCaster();
+        AuraEffect const* storedPct = caster->GetAuraEffect(SPELL_DH_RAGEFIRE_TALENT, EFFECT_0);
+        AuraEffect const* maxCrits = caster->GetAuraEffect(SPELL_DH_RAGEFIRE_TALENT, EFFECT_1);
+        if (!storedPct || !maxCrits || _crits >= maxCrits->GetAmountAsInt())
+            return;
+
+        if (Aura const* immolationAura = caster->GetAura(SPELL_DH_IMMOLATION_AURA))
+        {
+            if (spell_dh_ragefire* script = immolationAura->GetScript<spell_dh_ragefire>())
+            {
+                script->AddDamage(CalculatePct(SpellEffectValue(GetHitDamage()), storedPct->GetAmount()));
+                ++_crits;
+            }
+        }
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_immolation_aura_havoc_talents::HandleGrowingInferno);
+        OnCalcCritChance += SpellOnCalcCritChanceFn(spell_dh_immolation_aura_havoc_talents::HandleIsolatedPrey);
+        AfterHit += SpellHitFn(spell_dh_immolation_aura_havoc_talents::HandleRagefire);
+    }
+
+    int32 _crits = 0;
+};
+
+// 388113 - Isolated Prey (attached to 198030, 1287949 - Eye Beam)
+class spell_dh_isolated_prey_eye_beam : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_ISOLATED_PREY_TALENT, EFFECT_1 } });
+    }
+
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (AuraEffect const* isolatedPrey = GetCaster()->GetAuraEffect(SPELL_DH_ISOLATED_PREY_TALENT, EFFECT_1))
+            if (GetUnitTargetCountForEffect(EFFECT_0) == 1)
+                AddPct(pctMod, isolatedPrey->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_isolated_prey_eye_beam::HandleDamage);
+    }
+};
+
+// 428492 - Chaotic Disposition
+class spell_dh_chaotic_disposition : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_CHAOTIC_DISPOSITION_DAMAGE })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        if (!damageInfo || !damageInfo->GetDamage() || (damageInfo->GetSchoolMask() & SPELL_SCHOOL_MASK_SPELL) != SPELL_SCHOOL_MASK_SPELL)
+            return false;
+
+        SpellInfo const* spellInfo = damageInfo->GetSpellInfo();
+        return spellInfo && spellInfo->Id != SPELL_DH_THE_HUNT_CHARGE_DAMAGE && spellInfo->Id != SPELL_DH_THE_HUNT_DAMAGE_HAVOC
+            && spellInfo->Id != SPELL_DH_CHAOTIC_DISPOSITION_DAMAGE;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        // Chance is in hundredths of a percent
+        float chance = GetEffect(EFFECT_1)->GetAmount() / 100.0f;
+        int32 successes = 0;
+        for (int32 i = 0; i < aurEff->GetAmountAsInt(); ++i)
+            if (roll_chance(chance))
+                ++successes;
+
+        if (!successes)
+            return;
+
+        SpellEffectValue damage = CalculatePct(SpellEffectValue(eventInfo.GetDamageInfo()->GetDamage()), GetEffect(EFFECT_2)->GetAmount() * successes);
+        GetTarget()->CastSpell(eventInfo.GetActionTarget(), SPELL_DH_CHAOTIC_DISPOSITION_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, damage } }
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_chaotic_disposition::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_chaotic_disposition::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 1220506 - Screaming Brutality (attached to 188499 - Blade Dance and 210152 - Death Sweep)
+class spell_dh_screaming_brutality : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_THROW_GLAIVE, SPELL_DH_THROW_GLAIVE_DAMAGE })
+            && ValidateSpellEffect({ { SPELL_DH_SCREAMING_BRUTALITY_TALENT, EFFECT_2 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_SCREAMING_BRUTALITY_TALENT);
+    }
+
+    void SelectTarget(SpellEffIndex /*effIndex*/)
+    {
+        if (!_target || GetHitUnit()->GetGUID() == GetCaster()->GetTarget())
+            _target = GetHitUnit();
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* damagePct = caster->GetAuraEffect(SPELL_DH_SCREAMING_BRUTALITY_TALENT, EFFECT_2);
+        uint32 chargeCategoryId = sSpellMgr->AssertSpellInfo(SPELL_DH_THROW_GLAIVE, GetCastDifficulty())->ChargeCategoryId;
+        if (!_target || !damagePct || !caster->GetSpellHistory()->HasCharge(chargeCategoryId))
+            return;
+
+        caster->GetSpellHistory()->ConsumeCharge(chargeCategoryId);
+        caster->CastSpell(_target, SPELL_DH_THROW_GLAIVE_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell(),
+            .CustomArg = HavocTalents::ThrowGlaiveArgs{ .DamagePct = damagePct->GetAmount() }
+        });
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_dh_screaming_brutality::SelectTarget, EFFECT_0, SPELL_EFFECT_DUMMY);
+        AfterCast += SpellCastFn(spell_dh_screaming_brutality::HandleAfterCast);
+    }
+
+    Unit* _target = nullptr;
+};
+
+// 1220506 - Screaming Brutality (attached to 199552, 200685 - Blade Dance and 210153, 210155 - Death Sweep)
+class spell_dh_screaming_brutality_slash : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_THROW_GLAIVE_DAMAGE })
+            && ValidateSpellEffect({ { SPELL_DH_SCREAMING_BRUTALITY_TALENT, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_SCREAMING_BRUTALITY_TALENT);
+    }
+
+    void SelectTarget()
+    {
+        if (!_target || GetHitUnit()->GetGUID() == GetCaster()->GetTarget())
+            _target = GetHitUnit();
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* damagePct = caster->GetAuraEffect(SPELL_DH_SCREAMING_BRUTALITY_TALENT, EFFECT_0);
+        AuraEffect const* chance = caster->GetAuraEffect(SPELL_DH_SCREAMING_BRUTALITY_TALENT, EFFECT_1);
+        if (!_target || !_target->IsAlive() || !damagePct || !chance || !roll_chance(chance->GetAmount()))
+            return;
+
+        caster->CastSpell(_target, SPELL_DH_THROW_GLAIVE_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell(),
+            .CustomArg = HavocTalents::ThrowGlaiveArgs{ .DamagePct = damagePct->GetAmount() }
+        });
+    }
+
+    void Register() override
+    {
+        OnHit += SpellHitFn(spell_dh_screaming_brutality_slash::SelectTarget);
+        AfterCast += SpellCastFn(spell_dh_screaming_brutality_slash::HandleAfterCast);
+    }
+
+    Unit* _target = nullptr;
+};
+
+// 1220506 - Screaming Brutality (attached to 337819, 393035 - Throw Glaive)
+class spell_dh_screaming_brutality_damage : public SpellScript
+{
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (HavocTalents::ThrowGlaiveArgs const* args = std::any_cast<HavocTalents::ThrowGlaiveArgs>(&GetSpell()->m_customArg))
+            ApplyPct(pctMod, args->DamagePct);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_screaming_brutality_damage::HandleDamage);
+    }
+};
+
+// 393029 - Furious Throws (attached to 337819 - Throw Glaive)
+class spell_dh_furious_throws : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_FURIOUS_THROWS, SPELL_DH_FURIOUS_THROWS_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_FURIOUS_THROWS);
+    }
+
+    void HandleAfterCast() const
+    {
+        if (Unit const* target = GetExplTargetUnit())
+            HavocTalents::CastDelayed(GetCaster(), target, SPELL_DH_FURIOUS_THROWS_DAMAGE, 400ms, GetSpell()->m_customArg);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_furious_throws::HandleAfterCast);
+    }
+};
+
+// 1244557 - Glaive Tempest (attached to 200685 - Blade Dance and 210155 - Death Sweep)
+class spell_dh_glaive_tempest_talent : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_GLAIVE_TEMPEST_AREATRIGGER })
+            && ValidateSpellEffect({ { SPELL_DH_GLAIVE_TEMPEST_TALENT, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_GLAIVE_TEMPEST_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* furyCost = caster->GetAuraEffect(SPELL_DH_GLAIVE_TEMPEST_TALENT, EFFECT_0);
+        AuraEffect const* requiredTargets = caster->GetAuraEffect(SPELL_DH_GLAIVE_TEMPEST_TALENT, EFFECT_1);
+        if (!furyCost || !requiredTargets || GetUnitTargetCountForEffect(EFFECT_1) < requiredTargets->GetAmountAsInt()
+            || caster->GetPower(POWER_FURY) < furyCost->GetAmountAsInt())
+            return;
+
+        caster->ModifyPower(POWER_FURY, -furyCost->GetAmountAsInt());
+        caster->CastSpell(caster->GetPosition(), SPELL_DH_GLAIVE_TEMPEST_AREATRIGGER, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_glaive_tempest_talent::HandleAfterCast);
+    }
+};
+
+// 1270898 - Eternal Hunt (attached to 370965 - The Hunt)
+class spell_dh_eternal_hunt : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_ETERNAL_HUNT_TALENT_1, SPELL_DH_EMPOWERED_EYE_BEAM_BUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_ETERNAL_HUNT_TALENT_1);
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->CastSpell(GetCaster(), SPELL_DH_EMPOWERED_EYE_BEAM_BUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_eternal_hunt::HandleAfterCast);
+    }
+};
+
+// 1270898, 1270901 - Eternal Hunt (attached to 198013 - Eye Beam)
+class spell_dh_eternal_hunt_eye_beam : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_EMPOWERED_EYE_BEAM_BUFF, SPELL_DH_ETERNAL_HUNT_TALENT_3, SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF });
+    }
+
+    void HandleAfterRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/) const
+    {
+        Unit* target = GetTarget();
+        target->RemoveAurasDueToSpell(SPELL_DH_EMPOWERED_EYE_BEAM_BUFF);
+
+        if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE || !target->HasAura(SPELL_DH_ETERNAL_HUNT_TALENT_3))
+            return;
+
+        target->CastSpell(target, SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = HavocTalents::TriggerFlags,
+            .TriggeringAura = aurEff
+        });
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_dh_eternal_hunt_eye_beam::HandleAfterRemove, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 1271092 - Eternal Hunt (attached to 188499 - Blade Dance and 210152 - Death Sweep)
+class spell_dh_eternal_hunt_blade_dance : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF })
+            && sSpellCategoryStore.HasRecord(SPELL_CATEGORY_DH_BLADE_DANCE);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        if (!caster->HasAura(SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF))
+            return;
+
+        // The cooldown is refreshed slightly after the cast
+        caster->m_Events.AddEventAtOffset([caster]
+        {
+            caster->RemoveAurasDueToSpell(SPELL_DH_ETERNAL_HUNT_BLADE_DANCE_BUFF);
+            caster->GetSpellHistory()->ResetCooldowns([](SpellHistory::CooldownEntry const& cooldown)
+            {
+                SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(cooldown.SpellId, DIFFICULTY_NONE);
+                return spellInfo && spellInfo->CategoryId == SPELL_CATEGORY_DH_BLADE_DANCE;
+            }, true);
+        }, 500ms);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_eternal_hunt_blade_dance::HandleAfterCast);
+    }
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -5772,4 +6640,31 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_preemptive_strike);
     RegisterSpellScript(spell_dh_preemptive_strike_damage);
     RegisterSpellScript(spell_dh_wounded_quarry);
+
+    // Havoc talents
+    RegisterSpellScript(spell_dh_essence_break_debuff);
+    RegisterSpellScript(spell_dh_essence_break_extra_damage);
+    RegisterSpellScript(spell_dh_relentless_onslaught);
+    RegisterSpellScript(spell_dh_blind_fury);
+    RegisterSpellScript(spell_dh_exergy);
+    RegisterSpellScript(spell_dh_inertia);
+    RegisterSpellScript(spell_dh_inertia_consume);
+    RegisterSpellScript(spell_dh_unbound_chaos);
+    RegisterSpellScript(spell_dh_unbound_chaos_damage);
+    RegisterSpellScript(spell_dh_initiative);
+    RegisterSpellScript(spell_dh_initiative_vengeful_retreat);
+    RegisterSpellScript(spell_dh_soulscar);
+    RegisterSpellScript(spell_dh_immolation_aura_initial_damage);
+    RegisterSpellScript(spell_dh_ragefire);
+    RegisterSpellScript(spell_dh_immolation_aura_havoc_talents);
+    RegisterSpellScript(spell_dh_isolated_prey_eye_beam);
+    RegisterSpellScript(spell_dh_chaotic_disposition);
+    RegisterSpellScript(spell_dh_screaming_brutality);
+    RegisterSpellScript(spell_dh_screaming_brutality_slash);
+    RegisterSpellScript(spell_dh_screaming_brutality_damage);
+    RegisterSpellScript(spell_dh_furious_throws);
+    RegisterSpellScript(spell_dh_glaive_tempest_talent);
+    RegisterSpellScript(spell_dh_eternal_hunt);
+    RegisterSpellScript(spell_dh_eternal_hunt_eye_beam);
+    RegisterSpellScript(spell_dh_eternal_hunt_blade_dance);
 }

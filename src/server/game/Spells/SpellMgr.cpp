@@ -4802,6 +4802,17 @@ void SpellMgr::LoadSpellInfoCorrections()
 
     // ENDOF ANTORUS THE BURNING THRONE SPELLS
 
+    // Annihilation
+    // Its hits target the caster in spell data, unlike the ones of Chaos Strike, and would never reach the enemy
+    ApplySpellFix({ 201427 }, [](SpellInfo* spellInfo)
+    {
+        for (SpellEffIndex effectIndex : { EFFECT_1, EFFECT_2 })
+            ApplySpellEffectFix(spellInfo, effectIndex, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->TargetA = SpellImplicitTargetInfo(TARGET_UNIT_TARGET_ENEMY);
+            });
+    });
+
     //
     // DRUSTVAR SPELLS
     //
