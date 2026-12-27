@@ -38,6 +38,7 @@
 #include "TaskScheduler.h"
 #include <cmath>
 #include <numeric>
+#include <set>
 
 enum DemonHunterSpells
 {
@@ -2280,7 +2281,7 @@ class spell_dh_monster_rising : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_MONSTER_RISING_AGILITY, SPELL_DH_METAMORPHOSIS_TRANSFORM, SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM });
+        return ValidateSpellInfo({ SPELL_DH_MONSTER_RISING_AGILITY, SPELL_DH_METAMORPHOSIS_TRANSFORM, SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM, SPELL_DH_METAMORPHOSIS_DEVOURER_TRANSFORM });
     }
 
     void HandlePeriodic(AuraEffect const* aurEff) const
@@ -2288,7 +2289,8 @@ class spell_dh_monster_rising : public AuraScript
         Unit* target = GetTarget();
         AuraApplication* statBuff = target->GetAuraApplication(SPELL_DH_MONSTER_RISING_AGILITY);
 
-        if (target->HasAura(SPELL_DH_METAMORPHOSIS_TRANSFORM) || target->HasAura(SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM))
+        if (target->HasAura(SPELL_DH_METAMORPHOSIS_TRANSFORM) || target->HasAura(SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM)
+            || target->HasAura(SPELL_DH_METAMORPHOSIS_DEVOURER_TRANSFORM))
         {
             if (statBuff)
                 target->RemoveAura(statBuff);
@@ -3373,12 +3375,20 @@ class spell_dh_violent_transformation : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_DH_SIGIL_OF_FLAME, SPELL_DH_VENGEANCE_DEMON_HUNTER, SPELL_DH_FEL_DEVASTATION, SPELL_DH_IMMOLATION_AURA });
+        return ValidateSpellInfo({ SPELL_DH_SIGIL_OF_FLAME, SPELL_DH_VENGEANCE_DEMON_HUNTER, SPELL_DH_FEL_DEVASTATION, SPELL_DH_IMMOLATION_AURA,
+            SPELL_DH_VOIDBLADE, SPELL_DH_SOUL_IMMOLATION });
     }
 
     void HandleOnProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& /*eventInfo*/) const
     {
         Unit* target = GetTarget();
+        if (Player const* player = target->ToPlayer(); player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer)
+        {
+            target->GetSpellHistory()->ResetCharges(sSpellMgr->AssertSpellInfo(SPELL_DH_VOIDBLADE, GetCastDifficulty())->ChargeCategoryId);
+            target->GetSpellHistory()->ResetCharges(sSpellMgr->AssertSpellInfo(SPELL_DH_SOUL_IMMOLATION, GetCastDifficulty())->ChargeCategoryId);
+            return;
+        }
+
         target->GetSpellHistory()->RestoreCharge(sSpellMgr->AssertSpellInfo(SPELL_DH_SIGIL_OF_FLAME, GetCastDifficulty())->ChargeCategoryId);
 
         if (target->HasAura(SPELL_DH_VENGEANCE_DEMON_HUNTER))
@@ -3759,6 +3769,76 @@ namespace Annihilator
     }
 }
 
+/*
+ * Void-Scarred hero talents (Devourer side), from 12.1.7.71586 spell data.
+ * 452435 and 1245496 replace Voidblade with Pierce the Veil and The Hunt with
+ * Predator's Wake during Void Metamorphosis. Reaper's Toll takes over the
+ * Pierce the Veil button afterwards, see spell_dh_reapers_toll_enabler.
+ */
+enum DemonHunterVoidScarredSpells
+{
+    SPELL_DH_BURNING_BLADES_DOT_DEVOURER           = 1245654,
+    SPELL_DH_BURNING_BLADES_TALENT                 = 452408,
+    SPELL_DH_DEMONIC_INTENSITY_DEVOURER_BUFF       = 1245496,
+    SPELL_DH_DEMONIC_INTENSITY_TALENT              = 452415,
+    SPELL_DH_DEMONSURGE_DEVOURER_BUFF              = 452435,
+    SPELL_DH_DEMONSURGE_TALENT                     = 452402,
+    SPELL_DH_FOCUSED_HATRED_TALENT                 = 452405,
+    SPELL_DH_PREDATORS_WAKE                        = 1259431,
+    SPELL_DH_THE_HUNT_DEVOURER                     = 1246167,
+    SPELL_DH_VOIDSURGE_DAMAGE                      = 1246160,
+    SPELL_DH_VOIDSURGE_TRIGGER                     = 1246161,
+    SPELL_DH_VOLATILE_INSTINCT_BUFF                = 1272462,
+    SPELL_DH_VOLATILE_INSTINCT_TALENT              = 1272453
+};
+
+namespace VoidScarred
+{
+    void HandleEnterVoidMetamorphosis(Unit* unit)
+    {
+        if (!unit->HasAura(SPELL_DH_DEMONSURGE_TALENT))
+            return;
+
+        unit->RemoveAurasDueToSpell(SPELL_DH_VOIDSURGE_DAMAGE);
+        unit->CastSpell(unit, SPELL_DH_DEMONSURGE_DEVOURER_BUFF, DevourerSouls::TriggerFlags);
+
+        if (unit->HasAura(SPELL_DH_DEMONIC_INTENSITY_TALENT))
+            unit->CastSpell(unit, SPELL_DH_DEMONIC_INTENSITY_DEVOURER_BUFF, DevourerSouls::TriggerFlags);
+
+        if (unit->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
+            unit->CastSpell(unit, SPELL_DH_VOLATILE_INSTINCT_BUFF, DevourerSouls::TriggerFlags);
+
+        // A Hungering Slash that is still waiting to be used becomes Reaper's Toll
+        if (Aura const* hungeringSlash = unit->GetAura(SPELL_DH_HUNGERING_SLASH_ENABLER))
+        {
+            int32 duration = hungeringSlash->GetDuration();
+            unit->RemoveAurasDueToSpell(SPELL_DH_HUNGERING_SLASH_ENABLER);
+            unit->CastSpell(unit, SPELL_DH_REAPERS_TOLL_ENABLER, CastSpellExtraArgsInit{
+                .TriggerFlags = DevourerSouls::TriggerFlags,
+                .SpellValueOverrides = { { SPELLVALUE_DURATION, duration } }
+            });
+        }
+    }
+
+    void HandleLeaveVoidMetamorphosis(Unit* unit)
+    {
+        unit->RemoveAurasDueToSpell(SPELL_DH_DEMONSURGE_DEVOURER_BUFF);
+        unit->RemoveAurasDueToSpell(SPELL_DH_DEMONIC_INTENSITY_DEVOURER_BUFF);
+        unit->RemoveAurasDueToSpell(SPELL_DH_VOIDSURGE_DAMAGE);
+        unit->RemoveAurasDueToSpell(SPELL_DH_VOLATILE_INSTINCT_BUFF);
+    }
+
+    // Demonic Intensity: Collapsing Star resets the cooldown of The Hunt, whichever version of it was used last
+    void HandleCollapsingStar(Unit* unit)
+    {
+        if (!unit->HasAura(SPELL_DH_DEMONIC_INTENSITY_TALENT))
+            return;
+
+        unit->GetSpellHistory()->ResetCooldown(SPELL_DH_THE_HUNT_DEVOURER, true);
+        unit->GetSpellHistory()->ResetCooldown(SPELL_DH_PREDATORS_WAKE, true);
+    }
+}
+
 // 1223628 - Consume Soul (Devourer, every consumed Soul Fragment ends here)
 class spell_dh_devourer_soul_consumed : public SpellScript
 {
@@ -3827,6 +3907,14 @@ class spell_dh_void_metamorphosis : public SpellScript
 // 1217607 - Void Metamorphosis (buff, no duration: lasts until Fury runs out)
 class spell_dh_void_metamorphosis_buff : public AuraScript
 {
+public:
+    // Every empowered ability causes only one Voidsurge each time the form is entered
+    bool TryUseVoidsurge(uint32 spellId)
+    {
+        return _voidsurgeSpells.insert(spellId).second;
+    }
+
+private:
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_DH_VOID_METAMORPHOSIS_STACKS, SPELL_DH_COLLAPSING_STAR_STACKS, SPELL_DH_COLLAPSING_STAR_READY,
@@ -3841,6 +3929,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->RemoveAurasDueToSpell(SPELL_DH_VOID_METAMORPHOSIS_READY);
         target->SetPower(POWER_FURY, target->GetMaxPower(POWER_FURY));
         _drainSeconds = 0;
+        _voidsurgeSpells.clear();
         _generation = ++NextGeneration;
         ScheduleDrain(target);
 
@@ -3854,6 +3943,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         }
 
         Annihilator::HandleEnterVoidMetamorphosis(target);
+        VoidScarred::HandleEnterVoidMetamorphosis(target);
     }
 
     static bool IsUsingVoidRayOrCollapsingStar(Unit const* target)
@@ -3947,6 +4037,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
         target->RemoveAurasDueToSpell(SPELL_DH_EMPTINESS_BUFF);
         target->RemoveAurasDueToSpell(SPELL_DH_IMPENDING_APOCALYPSE_BUFF);
         target->GetSpellHistory()->ResetCooldown(SPELL_DH_VOID_RAY_CHANNEL, true);
+        VoidScarred::HandleLeaveVoidMetamorphosis(target);
 
         if (target->GetChannelSpellId() == SPELL_DH_VOID_RAY_CHANNEL)
             target->InterruptSpell(CURRENT_CHANNELED_SPELL);
@@ -3968,6 +4059,7 @@ class spell_dh_void_metamorphosis_buff : public AuraScript
     }
 
     int32 _drainSeconds = 0;
+    std::set<uint32> _voidsurgeSpells;
     uint32 _generation = 0;
     static inline uint32 NextGeneration = 0;
 };
@@ -4019,6 +4111,7 @@ class spell_dh_collapsing_star : public SpellScript
             stacks->ModStackAmount(-DevourerSouls::GetCollapsingStarCost(caster));
         caster->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
         DevourerSouls::UpdateCollapsingStarReady(caster);
+        VoidScarred::HandleCollapsingStar(caster);
 
         // Star Fragments
         if (AuraEffect const* starFragments = caster->GetAuraEffect(SPELL_DH_STAR_FRAGMENTS_TALENT, EFFECT_0))
@@ -4571,6 +4664,154 @@ class spell_dh_soulshaper : public SpellScript
     }
 };
 
+// 452402 - Demonsurge (Voidsurge for Devourer, attached to 1245470 - Reaper's Toll, 1245483 - Pierce the Veil and 1259431 - Predator's Wake)
+class spell_dh_voidsurge : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDSURGE_TRIGGER, SPELL_DH_VOIDSURGE_DAMAGE, SPELL_DH_VOLATILE_INSTINCT_BUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_DEMONSURGE_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        Aura* form = caster->GetAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF);
+        if (!form)
+            return;
+
+        spell_dh_void_metamorphosis_buff* script = form->GetScript<spell_dh_void_metamorphosis_buff>();
+        if (!script || !script->TryUseVoidsurge(GetSpellInfo()->Id))
+            return;
+
+        // Explodes after 0.45 sec
+        caster->CastSpell(caster, SPELL_DH_VOIDSURGE_TRIGGER, CastSpellExtraArgsInit{
+            .TriggerFlags = DevourerSouls::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+
+        // Volatile Instinct: the first Voidsurge repeats after a short delay
+        if (caster->HasAura(SPELL_DH_VOLATILE_INSTINCT_BUFF))
+        {
+            caster->RemoveAurasDueToSpell(SPELL_DH_VOLATILE_INSTINCT_BUFF);
+            caster->m_Events.AddEventAtOffset([caster]()
+            {
+                caster->CastSpell(caster, SPELL_DH_VOIDSURGE_TRIGGER, DevourerSouls::TriggerFlags);
+            }, VolatileInstinctDelay);
+        }
+    }
+
+    // The spell data has no value for this
+    static constexpr Milliseconds VolatileInstinctDelay = 450ms;
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_voidsurge::HandleAfterCast);
+    }
+};
+
+// 452405 - Focused Hatred (attached to 1246160 - Voidsurge)
+class spell_dh_focused_hatred_voidsurge : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_FOCUSED_HATRED_TALENT, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_FOCUSED_HATRED_TALENT);
+    }
+
+    void HandleDamage(SpellEffectInfo const& effectInfo, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_DH_FOCUSED_HATRED_TALENT);
+        if (!talent)
+            return;
+
+        AuraEffect const* bonusEffect = talent->GetEffect(EFFECT_0);
+        AuraEffect const* reductionEffect = talent->GetEffect(EFFECT_1);
+        if (!bonusEffect || !reductionEffect)
+            return;
+
+        int64 extraTargets = std::max<int64>(GetUnitTargetCountForEffect(effectInfo.EffectIndex) - 1, 0);
+        SpellEffectValue bonus = bonusEffect->GetAmount() - reductionEffect->GetAmount() * extraTargets;
+        if (bonus > 0)
+            AddPct(pctMod, bonus);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_focused_hatred_voidsurge::HandleDamage);
+    }
+};
+
+// 452408 - Burning Blades (attached to 1239127 - Hungering Slash, 1245414 - Voidblade and 337819 - Throw Glaive)
+class spell_dh_burning_blades_devourer : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BURNING_BLADES_TALENT, EFFECT_1 }, { SPELL_DH_BURNING_BLADES_DOT_DEVOURER, EFFECT_0 } })
+            && sSpellMgr->AssertSpellInfo(SPELL_DH_BURNING_BLADES_DOT_DEVOURER, DIFFICULTY_NONE)->GetEffect(EFFECT_0).GetPeriodicTickCount() > 0;
+    }
+
+    bool Load() override
+    {
+        Player const* player = GetCaster()->ToPlayer();
+        return player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterDevourer && player->HasAura(SPELL_DH_BURNING_BLADES_TALENT);
+    }
+
+    // The core adds what is left of the previous damage over time effect to the new one
+    void HandleAfterHit() const
+    {
+        Unit* target = GetHitUnit();
+        AuraEffect const* burningBlades = GetCaster()->GetAuraEffect(SPELL_DH_BURNING_BLADES_TALENT, EFFECT_1);
+        if (!target || !target->IsAlive() || !burningBlades || GetHitDamage() <= 0)
+            return;
+
+        SpellEffectInfo const& dot = sSpellMgr->AssertSpellInfo(SPELL_DH_BURNING_BLADES_DOT_DEVOURER, GetCastDifficulty())->GetEffect(EFFECT_0);
+        SpellEffectValue amount = CalculatePct(SpellEffectValue(GetHitDamage()), burningBlades->GetAmount()) / dot.GetPeriodicTickCount();
+        GetCaster()->CastSpell(target, SPELL_DH_BURNING_BLADES_DOT_DEVOURER, CastSpellExtraArgs(DevourerSouls::TriggerFlags)
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, amount));
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_burning_blades_devourer::HandleAfterHit);
+    }
+};
+
+// 452404 - Pursuit of Angriness
+class spell_dh_pursuit_of_angriness : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } });
+    }
+
+    // 1% movement speed per 10 Fury
+    void HandlePeriodic(AuraEffect const* aurEff) const
+    {
+        AuraEffect const* furyPerStep = GetEffect(EFFECT_1);
+        AuraEffect* speed = GetEffect(EFFECT_2);
+        if (!furyPerStep || !speed || furyPerStep->GetAmountAsInt() <= 0)
+            return;
+
+        int32 amount = GetTarget()->GetPower(POWER_FURY) / furyPerStep->GetAmountAsInt() * aurEff->GetAmountAsInt();
+        if (amount != speed->GetAmountAsInt())
+            speed->ChangeAmount(amount);
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_pursuit_of_angriness::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -4723,4 +4964,8 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_otherworldly_focus);
     RegisterSpellScript(spell_dh_impending_apocalypse);
     RegisterSpellScript(spell_dh_soulshaper);
+    RegisterSpellScript(spell_dh_voidsurge);
+    RegisterSpellScript(spell_dh_focused_hatred_voidsurge);
+    RegisterSpellScript(spell_dh_burning_blades_devourer);
+    RegisterSpellScript(spell_dh_pursuit_of_angriness);
 }
