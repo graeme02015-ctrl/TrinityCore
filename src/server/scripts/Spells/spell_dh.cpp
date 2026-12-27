@@ -49,6 +49,8 @@ enum DemonHunterSpells
     SPELL_DH_ANNIHILATION_OH                       = 201428,
     SPELL_DH_ARMY_UNTO_ONESELF                     = 442714,
     SPELL_DH_AWAKEN_THE_DEMON_WITHIN_CD            = 207128,
+    SPELL_DH_BLADE_DANCE_DAMAGE                    = 199552,
+    SPELL_DH_BLADE_DANCE_FINAL_DAMAGE              = 200685,
     SPELL_DH_BLADE_WARD                            = 442715,
     SPELL_DH_BLUR                                  = 212800,
     SPELL_DH_BLUR_TRIGGER                          = 198589,
@@ -89,6 +91,8 @@ enum DemonHunterSpells
     SPELL_DH_DARKGLARE_BOON                        = 389708,
     SPELL_DH_DARKGLARE_BOON_ENERGIZE               = 391345,
     SPELL_DH_DARKNESS_ABSORB                       = 209426,
+    SPELL_DH_DEATH_SWEEP_DAMAGE                    = 210153,
+    SPELL_DH_DEATH_SWEEP_FINAL_DAMAGE              = 210155,
     SPELL_DH_DEFLECTING_SPIKES                     = 321028,
     SPELL_DH_DEMON_BLADES_DMG                      = 203796,
     SPELL_DH_DEMON_SPIKES                          = 203819,
@@ -144,6 +148,10 @@ enum DemonHunterSpells
     SPELL_DH_FIERY_BRAND_DEBUFF_RANK_1             = 207744,
     SPELL_DH_FIERY_BRAND_DEBUFF_RANK_2             = 207771,
     SPELL_DH_FIRST_BLOOD                           = 206416,
+    SPELL_DH_FIRST_BLOOD_BLADE_DANCE               = 391374,
+    SPELL_DH_FIRST_BLOOD_BLADE_DANCE_FINAL         = 391378,
+    SPELL_DH_FIRST_BLOOD_DEATH_SWEEP               = 393055,
+    SPELL_DH_FIRST_BLOOD_DEATH_SWEEP_FINAL         = 393054,
     SPELL_DH_FLAME_CRASH                           = 227322,
     SPELL_DH_FOCUSED_RAY                           = 1240203,
     SPELL_DH_FRAILTY                               = 224509,
@@ -430,32 +438,95 @@ class spell_dh_blade_dance : public SpellScript
     }
 };
 
-// 199552 - Blade Dance
-// 200685 - Blade Dance
-// 210153 - Death Sweep
-// 210155 - Death Sweep
+// 199552, 200685 - Blade Dance
+// 210153, 210155 - Death Sweep
+// With First Blood the first target is struck by a separate single target spell that deals Chaos damage
 class spell_dh_blade_dance_damage : public SpellScript
 {
-    bool Validate(SpellInfo const* /*spellInfo*/) override
+public:
+    static uint32 GetFirstBloodSpell(uint32 spellId)
     {
-        return ValidateSpellInfo({ SPELL_DH_FIRST_BLOOD });
+        switch (spellId)
+        {
+            case SPELL_DH_BLADE_DANCE_DAMAGE:
+                return SPELL_DH_FIRST_BLOOD_BLADE_DANCE;
+            case SPELL_DH_BLADE_DANCE_FINAL_DAMAGE:
+                return SPELL_DH_FIRST_BLOOD_BLADE_DANCE_FINAL;
+            case SPELL_DH_DEATH_SWEEP_DAMAGE:
+                return SPELL_DH_FIRST_BLOOD_DEATH_SWEEP;
+            case SPELL_DH_DEATH_SWEEP_FINAL_DAMAGE:
+                return SPELL_DH_FIRST_BLOOD_DEATH_SWEEP_FINAL;
+            default:
+                return 0;
+        }
     }
 
-    void HandleHitTarget()
+private:
+    bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        int32 damage = GetHitDamage();
+        return ValidateSpellInfo({ SPELL_DH_FIRST_BLOOD, SPELL_DH_FIRST_BLOOD_BLADE_DANCE, SPELL_DH_FIRST_BLOOD_BLADE_DANCE_FINAL,
+            SPELL_DH_FIRST_BLOOD_DEATH_SWEEP, SPELL_DH_FIRST_BLOOD_DEATH_SWEEP_FINAL });
+    }
 
-        if (AuraEffect* aurEff = GetCaster()->GetAuraEffect(SPELL_DH_FIRST_BLOOD, EFFECT_0))
-            if (spell_dh_first_blood* script = aurEff->GetBase()->GetScript<spell_dh_first_blood>())
-                if (GetHitUnit()->GetGUID() == script->GetFirstTarget())
-                    AddPct(damage, aurEff->GetAmount());
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_FIRST_BLOOD);
+    }
 
-        SetHitDamage(damage);
+    void ExtractFirstTarget(std::list<WorldObject*>& targets)
+    {
+        Aura const* firstBlood = GetCaster()->GetAura(SPELL_DH_FIRST_BLOOD);
+        if (!firstBlood)
+            return;
+
+        spell_dh_first_blood const* script = firstBlood->GetScript<spell_dh_first_blood>();
+        if (!script)
+            return;
+
+        auto itr = std::ranges::find(targets, script->GetFirstTarget(), [](WorldObject const* target) { return target->GetGUID(); });
+        if (itr == targets.end())
+            return;
+
+        _firstTarget = (*itr)->ToUnit();
+        targets.erase(itr);
+    }
+
+    void HandleFirstBlood() const
+    {
+        uint32 firstBloodSpell = GetFirstBloodSpell(GetSpellInfo()->Id);
+        if (!_firstTarget || !_firstTarget->IsAlive() || !firstBloodSpell)
+            return;
+
+        // Keep the cast id of Blade Dance, bonuses given to the whole cast are looked up by it
+        GetCaster()->CastSpell(_firstTarget, firstBloodSpell, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell(),
+            .OriginalCastId = GetSpell()->m_originalCastId
+        });
     }
 
     void Register() override
     {
-        OnHit += SpellHitFn(spell_dh_blade_dance_damage::HandleHitTarget);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_dh_blade_dance_damage::ExtractFirstTarget, EFFECT_ALL, TARGET_UNIT_SRC_AREA_ENEMY);
+        AfterCast += SpellCastFn(spell_dh_blade_dance_damage::HandleFirstBlood);
+    }
+
+    Unit* _firstTarget = nullptr;
+};
+
+// 391374, 391378 - Blade Dance (First Blood)
+// 393054, 393055 - Death Sweep (First Blood)
+class spell_dh_first_blood_damage : public SpellScript
+{
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (AuraEffect const* firstBlood = GetCaster()->GetAuraEffect(SPELL_DH_FIRST_BLOOD, EFFECT_0))
+            AddPct(pctMod, firstBlood->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_first_blood_damage::HandleDamage);
     }
 };
 
@@ -2227,6 +2298,8 @@ class spell_dh_know_your_enemy : public AuraScript
         {
             float critChanceDone = GetUnitOwner()->GetUnitCriticalChanceDone(BASE_ATTACK);
             amount = CalculatePct(critChanceDone, amountHolder->GetAmount());
+            // The talent increases the critical strike bonus (100%), this aura multiplies the total damage (200%)
+            amount /= 2;
         }
     }
 
@@ -6253,7 +6326,7 @@ class spell_dh_screaming_brutality : public SpellScript
     Unit* _target = nullptr;
 };
 
-// 1220506 - Screaming Brutality (attached to 199552, 200685 - Blade Dance and 210153, 210155 - Death Sweep)
+// 1220506 - Screaming Brutality (attached to 199552, 200685, 391374, 391378 - Blade Dance and 210153, 210155, 393054, 393055 - Death Sweep)
 class spell_dh_screaming_brutality_slash : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -6264,7 +6337,11 @@ class spell_dh_screaming_brutality_slash : public SpellScript
 
     bool Load() override
     {
-        return GetCaster()->HasAura(SPELL_DH_SCREAMING_BRUTALITY_TALENT);
+        if (!GetCaster()->HasAura(SPELL_DH_SCREAMING_BRUTALITY_TALENT))
+            return false;
+
+        // With First Blood only the hits against the first target can throw a glaive
+        return !spell_dh_blade_dance_damage::GetFirstBloodSpell(GetSpellInfo()->Id) || !GetCaster()->HasAura(SPELL_DH_FIRST_BLOOD);
     }
 
     void SelectTarget()
@@ -6356,7 +6433,9 @@ class spell_dh_glaive_tempest_talent : public SpellScript
         Unit* caster = GetCaster();
         AuraEffect const* furyCost = caster->GetAuraEffect(SPELL_DH_GLAIVE_TEMPEST_TALENT, EFFECT_0);
         AuraEffect const* requiredTargets = caster->GetAuraEffect(SPELL_DH_GLAIVE_TEMPEST_TALENT, EFFECT_1);
-        if (!furyCost || !requiredTargets || GetUnitTargetCountForEffect(EFFECT_1) < requiredTargets->GetAmountAsInt()
+        // First Blood hits the first target with a separate spell
+        int64 targets = GetUnitTargetCountForEffect(EFFECT_1) + (caster->HasAura(SPELL_DH_FIRST_BLOOD) ? 1 : 0);
+        if (!furyCost || !requiredTargets || targets < requiredTargets->GetAmountAsInt()
             || caster->GetPower(POWER_FURY) < furyCost->GetAmountAsInt())
             return;
 
@@ -6466,6 +6545,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_army_unto_oneself);
     RegisterSpellScript(spell_dh_blade_dance);
     RegisterSpellScript(spell_dh_blade_dance_damage);
+    RegisterSpellScript(spell_dh_first_blood_damage);
     RegisterSpellScript(spell_dh_burn_it_out);
     RegisterSpellScript(spell_dh_burning_hatred);
     RegisterSpellScript(spell_dh_calcified_spikes);
