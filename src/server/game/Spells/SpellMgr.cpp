@@ -5580,9 +5580,82 @@ void SpellMgr::LoadSpellInfoTargetCaps()
     });
 
     // Rampaging Ruin
-    ApplySpellFix({ 1265579, 1265580, 1265581, 1265582 }, [](SpellInfo* spellInfo)
+    ApplySpellFix({ 1299944 }, [](SpellInfo* spellInfo)
     {
-        spellInfo->_LoadSqrtTargetLimit(5, 0, 1265357, EFFECT_0, {}, {});
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Thunder Clap
+    ApplySpellFix({ 6343 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_4, {}, {});
+    });
+
+    // Cleave
+    ApplySpellFix({ 845, 458459 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, 845, EFFECT_1, {}, {});
+    });
+
+    // Revenge
+    ApplySpellFix({ 6572, 1215174 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, {}, {}, {});
+    });
+
+    // Colossus Smash
+    ApplySpellFix({ 167105 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_2, {}, {});
+    });
+
+    // Bladestorm
+    ApplySpellFix({ 50622, 95738 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 227847, EFFECT_0, {}, {});
+    });
+
+    // Ravager
+    ApplySpellFix({ 156287 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Whirlwind (Arms)
+    ApplySpellFix({ 199658, 199850, 411547 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, 1680, EFFECT_0, {}, {});
+    });
+
+    // Champion's Spear
+    // Champion's Leap
+    ApplySpellFix({ 376080, 1271985 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, {}, {}, {});
+    });
+
+    // Dreadnaught
+    ApplySpellFix({ 315961 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Demolish
+    ApplySpellFix({ 440888 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 436358, EFFECT_0, {}, {});
+    });
+
+    // Reap the Storm
+    ApplySpellFix({ 446005 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 444775, EFFECT_0, {}, {});
+    });
+
+    // Ground Current
+    ApplySpellFix({ 460670 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
     });
 
     // Eradicate

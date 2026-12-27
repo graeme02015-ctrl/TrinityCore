@@ -12601,6 +12601,10 @@ float Unit::MeleeSpellMissChance(Unit const* victim, WeaponAttackType attType, S
     if (spellInfo && spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_MISS))
         return 0.f;
 
+    // Focus in Chaos - auto attacks cannot miss while Enraged (no spell effect for this, only described in tooltip)
+    if (!spellInfo && HasAura(383486) && HasAura(184362))
+        return 0.f;
+
     //calculate miss chance
     float missChance = victim->GetUnitMissChance();
 
