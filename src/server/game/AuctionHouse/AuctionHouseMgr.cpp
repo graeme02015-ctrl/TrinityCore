@@ -520,8 +520,11 @@ void AuctionHouseMgr::LoadAuctions()
                 continue;
             }
 
+            // items listed by auction house bot can have no owner
+            ObjectGuid ownerGuid = fields[52].GetUInt64() ? ObjectGuid::Create<HighGuid::Player>(fields[52].GetUInt64()) : ObjectGuid::Empty;
+
             Item* item = NewItemOrBag(proto);
-            if (!item->LoadFromDB(itemGuid, ObjectGuid::Create<HighGuid::Player>(fields[52].GetUInt64()), fields, itemEntry))
+            if (!item->LoadFromDB(itemGuid, ownerGuid, fields, itemEntry))
             {
                 delete item;
                 continue;
@@ -586,8 +589,13 @@ void AuctionHouseMgr::LoadAuctions()
             }
 
             auction.Items = std::move(itemsItr->second);
-            auction.Owner = ObjectGuid::Create<HighGuid::Player>(fields[2].GetUInt64());
-            auction.OwnerAccount = ObjectGuid::Create<HighGuid::WowAccount>(sCharacterCache->GetCharacterAccountIdByGuid(auction.Owner));
+            // auctions created by auction house bot can have no owner, it must stay empty to be recognized as bot auction
+            if (uint64 owner = fields[2].GetUInt64())
+            {
+                auction.Owner = ObjectGuid::Create<HighGuid::Player>(owner);
+                auction.OwnerAccount = ObjectGuid::Create<HighGuid::WowAccount>(sCharacterCache->GetCharacterAccountIdByGuid(auction.Owner));
+            }
+
             if (uint64 bidder = fields[3].GetUInt64())
                 auction.Bidder = ObjectGuid::Create<HighGuid::Player>(bidder);
 
@@ -1699,6 +1707,7 @@ bool AuctionHouseObject::BuyCommodity(CharacterDatabaseTransaction trans, Player
             trans->Append(stmt);
 
             batch.Items[i]->SetOwnerGUID(player->GetGUID());
+            batch.Items[i]->SetState(ITEM_CHANGED); // already saved items would skip saving new owner
             batch.Items[i]->SaveToDB(trans);
             mail.AddItem(batch.Items[i]);
         }
