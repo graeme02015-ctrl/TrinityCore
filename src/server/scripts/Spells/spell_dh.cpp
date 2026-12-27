@@ -25,6 +25,7 @@
 #include "AreaTriggerAI.h"
 #include "Containers.h"
 #include "DB2Stores.h"
+#include "GameTime.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
@@ -2848,23 +2849,66 @@ private:
     uint32 _triggeredSpellIdDemon;
 };
 
-// 209693 - Shattered Souls, 209788 - Shattered Souls and 1223412 - Soul Fragment
-// Id - 3680, 6659 and 36671
-template<uint32 SpellId>
-struct at_dh_shattered_souls : public AreaTriggerAI
+// Every kind of Soul Fragment, lets abilities consume them from a distance
+struct at_dh_shattered_souls_base : public AreaTriggerAI
 {
     using AreaTriggerAI::AreaTriggerAI;
 
-    void OnUnitEnter(Unit* unit) override
+    virtual void Consume(Unit* unit) = 0;
+
+    // Consumes up to maxCount fragments, oldest first. Returns the number of consumed fragments
+    static int32 ConsumeFragments(Unit* owner, int32 maxCount, float range)
+    {
+        int32 consumed = 0;
+        for (AreaTrigger* areaTrigger : owner->GetAreaTriggers([](AreaTrigger const*) { return true; }))
+        {
+            if (consumed >= maxCount)
+                break;
+
+            at_dh_shattered_souls_base* fragment = dynamic_cast<at_dh_shattered_souls_base*>(areaTrigger->AI());
+            if (!fragment || areaTrigger->IsRemoved() || !areaTrigger->IsWithinDist(owner, range))
+                continue;
+
+            fragment->Consume(owner);
+            ++consumed;
+        }
+        return consumed;
+    }
+};
+
+// 209693 - Shattered Souls, 209788 - Shattered Souls and 1223412 - Soul Fragment
+// Id - 3680, 6659 and 36671
+template<uint32 SpellId>
+struct at_dh_shattered_souls : public at_dh_shattered_souls_base
+{
+    using at_dh_shattered_souls_base::at_dh_shattered_souls_base;
+
+    static constexpr std::size_t MaxVengeanceFragments = 6;
+
+    void Consume(Unit* unit) override
     {
         unit->CastSpell(at->GetPosition(), SpellId, TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR);
         at->Remove();
+    }
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Consume(unit);
     }
 
     void OnInitialize() override
     {
         if (Unit* caster = at->GetCaster())
         {
+            // Vengeance can have 6 fragments, the oldest one is consumed to make room (this one is not in the caster's list yet)
+            if (caster->HasAura(SPELL_DH_SHATTERED_SOULS_VENGEANCE))
+            {
+                std::size_t fragments = std::ranges::count_if(caster->GetAreaTriggers([](AreaTrigger const*) { return true; }),
+                    [](AreaTrigger* areaTrigger) { return dynamic_cast<at_dh_shattered_souls_base*>(areaTrigger->AI()) != nullptr; });
+                if (fragments >= MaxVengeanceFragments)
+                    ConsumeFragments(caster, int32(fragments - MaxVengeanceFragments + 1), MAX_VISIBILITY_DISTANCE);
+            }
+
             if (caster->HasAura(SPELL_DH_SHATTERED_SOULS_VENGEANCE))
                 caster->CastSpell(caster, SPELL_DH_SOUL_FRAGMENT_COUNTER, TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR);
             else if (caster->HasAura(SPELL_DH_SHATTERED_SOULS_DEVOURER))
@@ -4850,6 +4894,705 @@ class spell_dh_pursuit_of_angriness : public AuraScript
     }
 };
 
+/*
+ * Vengeance Soul Fragments: Fracture and Shear create them, Soul Cleave consumes them
+ */
+enum DemonHunterVengeanceSoulSpells
+{
+    SPELL_DH_FRACTURE_MAIN_HAND                    = 225919
+};
+
+// Range in which abilities can consume Soul Fragments
+constexpr float SoulFragmentConsumeRange = 20.0f;
+
+// 225919 - Fracture
+// 225921 - Fracture
+// 203782 - Shear
+class spell_dh_vengeance_shatter_soul : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return spell_dh_shattered_souls_base_lesser::Validate()
+            && ValidateSpellInfo({ SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM });
+    }
+
+    void HandleAfterHit() const
+    {
+        Unit* target = GetHitUnit();
+        if (!target || target != GetExplTargetUnit())
+            return;
+
+        // One more during Metamorphosis, only once per Fracture
+        int32 fragments = 1;
+        if (GetSpellInfo()->Id != SPELL_DH_FRACTURE_MAIN_HAND && GetCaster()->HasAura(SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM))
+            ++fragments;
+
+        spell_dh_shattered_souls_base_lesser::CreateFragments(target, GetCaster(), fragments);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_vengeance_shatter_soul::HandleAfterHit);
+    }
+};
+
+// Damage bonus from consumed Soul Fragments, passed from Soul Cleave to its damage spell
+struct SoulCleaveArgs
+{
+    SpellEffectValue DamageBonus = 0;
+};
+
+// 228477 - Soul Cleave
+class spell_dh_soul_cleave : public SpellScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_SOUL_CLEAVE_DMG })
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } })
+            && spellInfo->GetEffect(EFFECT_1).IsEffect(SPELL_EFFECT_TRIGGER_SPELL);
+    }
+
+    void HandleOnCast()
+    {
+        Unit* caster = GetCaster();
+        int32 consumed = at_dh_shattered_souls_base::ConsumeFragments(caster, GetEffectInfo(EFFECT_2).CalcValueAsInt(caster), SoulFragmentConsumeRange);
+        _damageBonus = GetEffectInfo(EFFECT_0).CalcValue(caster) * consumed;
+    }
+
+    // Replaces the default trigger so the damage spell knows how many fragments were consumed
+    void HandleAfterCast() const
+    {
+        Unit* target = GetExplTargetUnit();
+        if (!target)
+            return;
+
+        GetCaster()->m_Events.AddEventAtOffset([caster = GetCaster(), targetGuid = target->GetGUID(), castId = GetSpell()->m_castId, damageBonus = _damageBonus]()
+        {
+            Unit* target = ObjectAccessor::GetUnit(*caster, targetGuid);
+            if (!target)
+                return;
+
+            caster->CastSpell(target, SPELL_DH_SOUL_CLEAVE_DMG, CastSpellExtraArgsInit{
+                .TriggerFlags = TRIGGERED_FULL_MASK,
+                .OriginalCastId = castId,
+                .CustomArg = SoulCleaveArgs{ .DamageBonus = damageBonus }
+            });
+        }, Milliseconds(GetEffectInfo(EFFECT_1).MiscValue));
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_dh_soul_cleave::HandleOnCast);
+        OnEffectLaunch += SpellEffectFn(spell_dh_soul_cleave::PreventHitDefaultEffect, EFFECT_1, SPELL_EFFECT_TRIGGER_SPELL);
+        OnEffectLaunchTarget += SpellEffectFn(spell_dh_soul_cleave::PreventHitDefaultEffect, EFFECT_1, SPELL_EFFECT_TRIGGER_SPELL);
+        AfterCast += SpellCastFn(spell_dh_soul_cleave::HandleAfterCast);
+    }
+
+    SpellEffectValue _damageBonus = 0;
+};
+
+// 228478 - Soul Cleave
+class spell_dh_soul_cleave_damage : public SpellScript
+{
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (SoulCleaveArgs const* args = std::any_cast<SoulCleaveArgs>(&GetSpell()->m_customArg))
+            AddPct(pctMod, args->DamageBonus);
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_soul_cleave_damage::HandleDamage);
+    }
+};
+
+/*
+ * Aldrachi Reaver hero talents (Havoc and Vengeance)
+ * Reaver's Glaive enhances the next Chaos Strike / Fracture (Rending Strike) and the next Blade Dance / Soul Cleave (Glaive Flurry)
+ */
+enum DemonHunterAldrachiReaverSpells
+{
+    SPELL_DH_ART_OF_THE_GLAIVE_TALENT              = 442290,
+    SPELL_DH_ART_OF_THE_GLAIVE_STACKS              = 444661,
+    SPELL_DH_ART_OF_THE_GLAIVE_SLASHES             = 444810,
+    SPELL_DH_ALDRACHI_TACTICS_TALENT               = 442683,
+    SPELL_DH_BLADECRAFT_TALENT                     = 1272153,
+    SPELL_DH_BROKEN_SPIRIT_TALENT                  = 1272143,
+    SPELL_DH_FURY_OF_THE_ALDRACHI_TALENT           = 442718,
+    SPELL_DH_GLAIVE_FLURRY                         = 442435,
+    SPELL_DH_INCORRUPTIBLE_SPIRIT_ABSORB           = 442788,
+    SPELL_DH_PREEMPTIVE_STRIKE_DAMAGE              = 444979,
+    SPELL_DH_PREEMPTIVE_STRIKE_TALENT              = 444997,
+    SPELL_DH_REAVERS_GLAIVE_ENABLER_HAVOC          = 444686,
+    SPELL_DH_REAVERS_GLAIVE_ENABLER_VENGEANCE      = 444764,
+    SPELL_DH_REAVERS_MARK_DEBUFF                   = 442624,
+    SPELL_DH_REAVERS_MARK_TALENT                   = 442679,
+    SPELL_DH_RENDING_STRIKE                        = 442442,
+    SPELL_DH_THRILL_OF_THE_FIGHT_DAMAGE            = 442695,
+    SPELL_DH_THRILL_OF_THE_FIGHT_HASTE             = 442688,
+    SPELL_DH_THRILL_OF_THE_FIGHT_TALENT            = 442686,
+    SPELL_DH_WARBLADES_HUNGER_BUFF                 = 442503,
+    SPELL_DH_WARBLADES_HUNGER_DAMAGE               = 442507,
+    SPELL_DH_WARBLADES_HUNGER_TALENT               = 442502,
+    SPELL_DH_WOUNDED_QUARRY_DAMAGE                 = 442808
+};
+
+// 442290 - Art of the Glaive
+// Remembers which casts were enhanced, their damage spells look the bonus up by cast id
+class spell_dh_art_of_the_glaive : public AuraScript
+{
+public:
+    void SetEnhancedCast(uint32 enhancement, ObjectGuid const& castId, SpellEffectValue damageBonus)
+    {
+        _enhancedCasts[enhancement == SPELL_DH_RENDING_STRIKE ? 0 : 1] = { castId, damageBonus };
+    }
+
+    SpellEffectValue GetDamageBonus(ObjectGuid const& castId) const
+    {
+        for (auto const& [enhancedCastId, damageBonus] : _enhancedCasts)
+            if (!castId.IsEmpty() && enhancedCastId == castId)
+                return damageBonus;
+        return 0;
+    }
+
+private:
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_3 } });
+    }
+
+    void Register() override
+    {
+    }
+
+    std::array<std::pair<ObjectGuid, SpellEffectValue>, 2> _enhancedCasts;
+};
+
+namespace AldrachiReaver
+{
+    TriggerCastFlags constexpr TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR;
+
+    bool IsVengeance(Unit const* unit)
+    {
+        Player const* player = unit->ToPlayer();
+        return player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterVengeance;
+    }
+
+    uint32 GetReaversGlaiveEnabler(Unit const* unit)
+    {
+        return IsVengeance(unit) ? SPELL_DH_REAVERS_GLAIVE_ENABLER_VENGEANCE : SPELL_DH_REAVERS_GLAIVE_ENABLER_HAVOC;
+    }
+
+    // Rolls the enhancement given by Reaver's Glaive into this cast. Returns nothing if there was none,
+    // otherwise whether this is the second enhanced ability of the pattern
+    Optional<bool> ConsumeEnhancement(Unit* caster, uint32 enhancement, uint32 otherEnhancement, ObjectGuid const& castId)
+    {
+        if (!caster->HasAura(enhancement))
+            return {};
+
+        caster->RemoveAurasDueToSpell(enhancement);
+        bool isSecond = !caster->HasAura(otherEnhancement);
+
+        if (Aura* talent = caster->GetAura(SPELL_DH_ART_OF_THE_GLAIVE_TALENT))
+            if (AuraEffect const* bonus = talent->GetEffect(isSecond ? EFFECT_3 : EFFECT_2))
+                if (spell_dh_art_of_the_glaive* script = talent->GetScript<spell_dh_art_of_the_glaive>())
+                    script->SetEnhancedCast(enhancement, castId, bonus->GetAmount());
+
+        return isSecond;
+    }
+
+    void HandlePatternFinished(Unit* caster, Unit* target)
+    {
+        if (caster->HasAura(SPELL_DH_THRILL_OF_THE_FIGHT_TALENT))
+        {
+            caster->CastSpell(caster, SPELL_DH_THRILL_OF_THE_FIGHT_DAMAGE, TriggerFlags);
+            caster->CastSpell(caster, SPELL_DH_THRILL_OF_THE_FIGHT_HASTE, TriggerFlags);
+        }
+
+        if (AuraEffect const* aldrachiTactics = caster->GetAuraEffect(SPELL_DH_ALDRACHI_TACTICS_TALENT, EFFECT_0))
+            spell_dh_shattered_souls_base_lesser::CreateFragments(target, caster, aldrachiTactics->GetAmountAsInt());
+    }
+
+    // Blade Dance has no explicit target
+    Unit* GetFragmentSource(Unit* caster, Unit* explicitTarget)
+    {
+        if (explicitTarget && explicitTarget != caster)
+            return explicitTarget;
+        if (Unit* victim = caster->GetVictim())
+            return victim;
+        return caster;
+    }
+}
+
+// 444661 - Art of the Glaive
+class spell_dh_art_of_the_glaive_stacks : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_ART_OF_THE_GLAIVE_TALENT, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_DH_REAVERS_GLAIVE_ENABLER_HAVOC, SPELL_DH_REAVERS_GLAIVE_ENABLER_VENGEANCE });
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        // Delayed because stacks can't be changed while they are being applied
+        GetTarget()->m_Events.AddEventAtOffset([target = GetTarget()]()
+        {
+            Aura* stacks = target->GetAura(SPELL_DH_ART_OF_THE_GLAIVE_STACKS);
+            AuraEffect const* required = target->GetAuraEffect(SPELL_DH_ART_OF_THE_GLAIVE_TALENT, AldrachiReaver::IsVengeance(target) ? EFFECT_1 : EFFECT_0);
+            uint32 enabler = AldrachiReaver::GetReaversGlaiveEnabler(target);
+            if (!stacks || !required || stacks->GetStackAmount() < required->GetAmountAsInt() || target->HasAura(enabler))
+                return;
+
+            target->CastSpell(target, enabler, AldrachiReaver::TriggerFlags);
+            stacks->ModStackAmount(-required->GetAmountAsInt());
+        }, 0ms);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_art_of_the_glaive_stacks::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+    }
+};
+
+// 370965 - The Hunt
+// 390163 - Sigil of Spite
+class spell_dh_art_of_the_glaive_enabler : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_ART_OF_THE_GLAIVE_TALENT, SPELL_DH_REAVERS_GLAIVE_ENABLER_HAVOC, SPELL_DH_REAVERS_GLAIVE_ENABLER_VENGEANCE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_ART_OF_THE_GLAIVE_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        GetCaster()->CastSpell(GetCaster(), AldrachiReaver::GetReaversGlaiveEnabler(GetCaster()), CastSpellExtraArgsInit{
+            .TriggerFlags = AldrachiReaver::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_art_of_the_glaive_enabler::HandleAfterCast);
+    }
+};
+
+// 442294 - Reaver's Glaive (Havoc)
+// 1283344 - Reaver's Glaive (Vengeance)
+class spell_dh_reavers_glaive : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_GLAIVE_FLURRY, SPELL_DH_RENDING_STRIKE });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        caster->RemoveAurasDueToSpell(SPELL_DH_REAVERS_GLAIVE_ENABLER_HAVOC);
+        caster->RemoveAurasDueToSpell(SPELL_DH_REAVERS_GLAIVE_ENABLER_VENGEANCE);
+        // Damage is already calculated at this point
+        caster->RemoveAurasDueToSpell(SPELL_DH_THRILL_OF_THE_FIGHT_DAMAGE);
+
+        for (uint32 enhancement : { SPELL_DH_GLAIVE_FLURRY, SPELL_DH_RENDING_STRIKE })
+            caster->CastSpell(caster, enhancement, CastSpellExtraArgsInit{
+                .TriggerFlags = AldrachiReaver::TriggerFlags,
+                .TriggeringSpell = GetSpell()
+            });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_reavers_glaive::HandleAfterCast);
+    }
+};
+
+// 442442 - Rending Strike (attached to 162794 - Chaos Strike, 201427 - Annihilation, 263642 - Fracture and 203782 - Shear)
+class spell_dh_rending_strike : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_RENDING_STRIKE, SPELL_DH_GLAIVE_FLURRY, SPELL_DH_REAVERS_MARK_DEBUFF })
+            && ValidateSpellEffect({ { SPELL_DH_REAVERS_MARK_TALENT, EFFECT_1 } });
+    }
+
+    void HandleOnCast()
+    {
+        _isSecond = AldrachiReaver::ConsumeEnhancement(GetCaster(), SPELL_DH_RENDING_STRIKE, SPELL_DH_GLAIVE_FLURRY, GetSpell()->m_castId);
+    }
+
+    void HandleHit() const
+    {
+        Unit* target = GetHitUnit();
+        if (!_isSecond || target != GetExplTargetUnit())
+            return;
+
+        AuraEffect const* reaversMark = GetCaster()->GetAuraEffect(SPELL_DH_REAVERS_MARK_TALENT, EFFECT_1);
+        if (!reaversMark)
+            return;
+
+        int32 stacks = 1 + (*_isSecond ? reaversMark->GetAmountAsInt() : 0);
+        for (int32 i = 0; i < stacks; ++i)
+            GetCaster()->CastSpell(target, SPELL_DH_REAVERS_MARK_DEBUFF, CastSpellExtraArgsInit{
+                .TriggerFlags = AldrachiReaver::TriggerFlags,
+                .TriggeringSpell = GetSpell()
+            });
+    }
+
+    void HandleAfterCast() const
+    {
+        if (_isSecond.value_or(false))
+            AldrachiReaver::HandlePatternFinished(GetCaster(), AldrachiReaver::GetFragmentSource(GetCaster(), GetExplTargetUnit()));
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_dh_rending_strike::HandleOnCast);
+        OnHit += SpellHitFn(spell_dh_rending_strike::HandleHit);
+        AfterCast += SpellCastFn(spell_dh_rending_strike::HandleAfterCast);
+    }
+
+    Optional<bool> _isSecond;
+};
+
+// 442435 - Glaive Flurry (attached to 188499 - Blade Dance, 210152 - Death Sweep and 228477 - Soul Cleave)
+class spell_dh_glaive_flurry : public SpellScript
+{
+    static constexpr int32 SlashesPerCast = 3;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_RENDING_STRIKE, SPELL_DH_GLAIVE_FLURRY, SPELL_DH_ART_OF_THE_GLAIVE_SLASHES })
+            && ValidateSpellEffect({ { SPELL_DH_FURY_OF_THE_ALDRACHI_TALENT, EFFECT_1 }, { SPELL_DH_BLADECRAFT_TALENT, EFFECT_0 } });
+    }
+
+    void HandleOnCast()
+    {
+        _isSecond = AldrachiReaver::ConsumeEnhancement(GetCaster(), SPELL_DH_GLAIVE_FLURRY, SPELL_DH_RENDING_STRIKE, GetSpell()->m_castId);
+    }
+
+    void HandleAfterCast() const
+    {
+        if (!_isSecond)
+            return;
+
+        Unit* caster = GetCaster();
+        if (Aura const* furyOfTheAldrachi = caster->GetAura(SPELL_DH_FURY_OF_THE_ALDRACHI_TALENT))
+        {
+            AuraEffect const* secondBonus = furyOfTheAldrachi->GetEffect(EFFECT_0);
+            AuraEffect const* slashCount = furyOfTheAldrachi->GetEffect(EFFECT_1);
+            int32 slashes = slashCount ? slashCount->GetAmountAsInt() : 0;
+            if (*_isSecond)
+            {
+                if (secondBonus)
+                    AddPct(slashes, secondBonus->GetAmount());
+                if (AuraEffect const* bladecraft = caster->GetAuraEffect(SPELL_DH_BLADECRAFT_TALENT, EFFECT_0))
+                    slashes += bladecraft->GetAmountAsInt();
+            }
+
+            // 444810 always makes 3 slashes
+            for (int32 i = 0; i < slashes / SlashesPerCast; ++i)
+                caster->m_Events.AddEventAtOffset([caster]()
+                {
+                    caster->CastSpell(caster, SPELL_DH_ART_OF_THE_GLAIVE_SLASHES, AldrachiReaver::TriggerFlags);
+                }, 300ms * i);
+        }
+
+        if (*_isSecond)
+            AldrachiReaver::HandlePatternFinished(caster, AldrachiReaver::GetFragmentSource(caster, GetExplTargetUnit()));
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_dh_glaive_flurry::HandleOnCast);
+        AfterCast += SpellCastFn(spell_dh_glaive_flurry::HandleAfterCast);
+    }
+
+    Optional<bool> _isSecond;
+};
+
+// 442290 - Art of the Glaive (attached to 199547, 222031 - Chaos Strike, 201428, 227518 - Annihilation, 199552, 200685 - Blade Dance,
+// 210153, 210155 - Death Sweep, 225919, 225921 - Fracture, 203782 - Shear and 228478 - Soul Cleave)
+class spell_dh_art_of_the_glaive_damage : public SpellScript
+{
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        Aura const* talent = GetCaster()->GetAura(SPELL_DH_ART_OF_THE_GLAIVE_TALENT);
+        if (!talent)
+            return;
+
+        if (spell_dh_art_of_the_glaive const* script = talent->GetScript<spell_dh_art_of_the_glaive>())
+        {
+            // Shear deals its damage itself, the others through triggered spells
+            ObjectGuid const& castId = GetSpell()->m_originalCastId.IsEmpty() ? GetSpell()->m_castId : GetSpell()->m_originalCastId;
+            AddPct(pctMod, script->GetDamageBonus(castId));
+        }
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_art_of_the_glaive_damage::HandleDamage);
+    }
+};
+
+// 442502 - Warblade's Hunger (attached to 162794 - Chaos Strike, 201427 - Annihilation, 263642 - Fracture and 203782 - Shear)
+class spell_dh_warblades_hunger : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_WARBLADES_HUNGER_BUFF, SPELL_DH_WARBLADES_HUNGER_DAMAGE });
+    }
+
+    void HandleHit() const
+    {
+        Unit* target = GetHitUnit();
+        if (target != GetExplTargetUnit() || !GetCaster()->HasAura(SPELL_DH_WARBLADES_HUNGER_BUFF))
+            return;
+
+        // Damage is increased by the stacks of the buff
+        GetCaster()->CastSpell(target, SPELL_DH_WARBLADES_HUNGER_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = AldrachiReaver::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+        GetCaster()->RemoveAurasDueToSpell(SPELL_DH_WARBLADES_HUNGER_BUFF);
+    }
+
+    void Register() override
+    {
+        OnHit += SpellHitFn(spell_dh_warblades_hunger::HandleHit);
+    }
+};
+
+// 442502 - Warblade's Hunger (attached to 232893 - Felblade)
+class spell_dh_warblades_hunger_felblade : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_WARBLADES_HUNGER_TALENT, EFFECT_1 } });
+    }
+
+    bool Load() override
+    {
+        Player const* player = GetCaster()->ToPlayer();
+        return player && player->GetPrimarySpecialization() == ChrSpecialization::DemonHunterHavoc && player->HasAura(SPELL_DH_WARBLADES_HUNGER_TALENT);
+    }
+
+    void HandleAfterCast() const
+    {
+        if (AuraEffect const* maxFragments = GetCaster()->GetAuraEffect(SPELL_DH_WARBLADES_HUNGER_TALENT, EFFECT_1))
+            at_dh_shattered_souls_base::ConsumeFragments(GetCaster(), maxFragments->GetAmountAsInt(), SoulFragmentConsumeRange);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_warblades_hunger_felblade::HandleAfterCast);
+    }
+};
+
+// 1272143 - Broken Spirit (attached to 162794 - Chaos Strike, 201427 - Annihilation, 188499 - Blade Dance, 210152 - Death Sweep and 228477 - Soul Cleave)
+class spell_dh_broken_spirit : public SpellScript
+{
+public:
+    explicit spell_dh_broken_spirit(SpellEffIndex chanceEffect) : _chanceEffect(chanceEffect) { }
+
+private:
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BROKEN_SPIRIT_TALENT, _chanceEffect } })
+            && spell_dh_shattered_souls_base_lesser::Validate();
+    }
+
+    void HandleAfterCast() const
+    {
+        AuraEffect const* chance = GetCaster()->GetAuraEffect(SPELL_DH_BROKEN_SPIRIT_TALENT, _chanceEffect);
+        if (chance && roll_chance(chance->GetAmount()))
+            spell_dh_shattered_souls_base_lesser::CreateFragments(AldrachiReaver::GetFragmentSource(GetCaster(), GetExplTargetUnit()), GetCaster(), 1);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_broken_spirit::HandleAfterCast);
+    }
+
+    SpellEffIndex _chanceEffect;
+};
+
+// 1272143 - Broken Spirit (attached to 370966 - The Hunt)
+class spell_dh_broken_spirit_the_hunt : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BROKEN_SPIRIT_TALENT, EFFECT_1 } })
+            && spell_dh_shattered_souls_base_lesser::Validate();
+    }
+
+    void HandleHit(SpellEffIndex /*effIndex*/) const
+    {
+        if (AuraEffect const* fragments = GetCaster()->GetAuraEffect(SPELL_DH_BROKEN_SPIRIT_TALENT, EFFECT_1))
+            spell_dh_shattered_souls_base_lesser::CreateFragments(GetHitUnit(), GetCaster(), fragments->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_dh_broken_spirit_the_hunt::HandleHit, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 442736 - Incorruptible Spirit
+class spell_dh_incorruptible_spirit : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_INCORRUPTIBLE_SPIRIT_ABSORB, EFFECT_0 } });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        return eventInfo.GetHealInfo() && eventInfo.GetHealInfo()->GetHeal() > 0;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        Unit* target = GetTarget();
+        SpellEffectValue amount = CalculatePct(SpellEffectValue(eventInfo.GetHealInfo()->GetHeal()), aurEff->GetAmount());
+
+        // Add what is left of the previous shield
+        if (AuraEffect const* absorb = target->GetAuraEffect(SPELL_DH_INCORRUPTIBLE_SPIRIT_ABSORB, EFFECT_0))
+            amount += absorb->GetAmount();
+
+        target->CastSpell(target, SPELL_DH_INCORRUPTIBLE_SPIRIT_ABSORB, CastSpellExtraArgsInit{
+            .TriggerFlags = AldrachiReaver::TriggerFlags,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, amount } }
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_incorruptible_spirit::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_incorruptible_spirit::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+};
+
+// 444997 - Preemptive Strike (attached to 337819, 346665 - Throw Glaive and 442294, 1283344 - Reaver's Glaive)
+class spell_dh_preemptive_strike : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_PREEMPTIVE_STRIKE_TALENT, SPELL_DH_PREEMPTIVE_STRIKE_DAMAGE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_PREEMPTIVE_STRIKE_TALENT);
+    }
+
+    void HandleHit(SpellEffIndex /*effIndex*/) const
+    {
+        // Only around the initial target, not where the glaive bounces to
+        if (GetHitUnit() != GetExplTargetUnit())
+            return;
+
+        GetCaster()->CastSpell(GetHitUnit(), SPELL_DH_PREEMPTIVE_STRIKE_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = AldrachiReaver::TriggerFlags,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_dh_preemptive_strike::HandleHit, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 444979 - Preemptive Strike
+class spell_dh_preemptive_strike_damage : public SpellScript
+{
+    void FilterTargets(std::list<WorldObject*>& targets) const
+    {
+        targets.remove(GetExplTargetUnit());
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_dh_preemptive_strike_damage::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+    }
+};
+
+// 442806 - Wounded Quarry
+class spell_dh_wounded_quarry : public AuraScript
+{
+    // Not in spell data, values from SimulationCraft
+    static constexpr int32 ShatterChanceHavoc = 10;
+    static constexpr int32 ShatterChanceVengeance = 30;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_WOUNDED_QUARRY_DAMAGE, SPELL_DH_REAVERS_MARK_DEBUFF })
+            && spell_dh_shattered_souls_base_lesser::Validate();
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        DamageInfo const* damageInfo = eventInfo.GetDamageInfo();
+        return damageInfo && damageInfo->GetDamage() > 0 && damageInfo->GetSchoolMask() == SPELL_SCHOOL_MASK_NORMAL;
+    }
+
+    static Unit* FindMarkedTarget(Unit* caster)
+    {
+        for (Aura* aura : caster->GetSingleCastAuras())
+            if (aura->GetId() == SPELL_DH_REAVERS_MARK_DEBUFF)
+                return aura->GetUnitOwner();
+        return nullptr;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
+    {
+        Unit* caster = GetTarget();
+        Unit* marked = FindMarkedTarget(caster);
+        if (!marked || !marked->IsAlive())
+        {
+            _storedDamage = 0;
+            return;
+        }
+
+        _storedDamage += CalculatePct(SpellEffectValue(eventInfo.GetDamageInfo()->GetDamage()), aurEff->GetAmount());
+
+        // Damage is dealt at most once per second
+        TimePoint now = GameTime::Now();
+        if (now < _nextTrigger)
+            return;
+
+        _nextTrigger = now + 1s;
+        SpellEffectValue damage = _storedDamage;
+        _storedDamage = 0;
+
+        caster->CastSpell(marked, SPELL_DH_WOUNDED_QUARRY_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = AldrachiReaver::TriggerFlags,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, damage } }
+        });
+
+        if (roll_chance(AldrachiReaver::IsVengeance(caster) ? ShatterChanceVengeance : ShatterChanceHavoc))
+            spell_dh_shattered_souls_base_lesser::CreateFragments(marked, caster, 1);
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_dh_wounded_quarry::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_dh_wounded_quarry::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+    }
+
+    SpellEffectValue _storedDamage = 0;
+    TimePoint _nextTrigger;
+};
+
 void AddSC_demon_hunter_spell_scripts()
 {
     RegisterSpellScript(spell_dh_army_unto_oneself);
@@ -5006,4 +5749,27 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_focused_hatred_voidsurge);
     RegisterSpellScript(spell_dh_burning_blades_devourer);
     RegisterSpellScript(spell_dh_pursuit_of_angriness);
+
+    // Vengeance Soul Fragments
+    RegisterSpellScript(spell_dh_vengeance_shatter_soul);
+    RegisterSpellScript(spell_dh_soul_cleave);
+    RegisterSpellScript(spell_dh_soul_cleave_damage);
+
+    // Aldrachi Reaver hero talents
+    RegisterSpellScript(spell_dh_art_of_the_glaive);
+    RegisterSpellScript(spell_dh_art_of_the_glaive_stacks);
+    RegisterSpellScript(spell_dh_art_of_the_glaive_enabler);
+    RegisterSpellScript(spell_dh_art_of_the_glaive_damage);
+    RegisterSpellScript(spell_dh_reavers_glaive);
+    RegisterSpellScript(spell_dh_rending_strike);
+    RegisterSpellScript(spell_dh_glaive_flurry);
+    RegisterSpellScript(spell_dh_warblades_hunger);
+    RegisterSpellScript(spell_dh_warblades_hunger_felblade);
+    RegisterSpellScriptWithArgs(spell_dh_broken_spirit, "spell_dh_broken_spirit_havoc", EFFECT_3);
+    RegisterSpellScriptWithArgs(spell_dh_broken_spirit, "spell_dh_broken_spirit_vengeance", EFFECT_2);
+    RegisterSpellScript(spell_dh_broken_spirit_the_hunt);
+    RegisterSpellScript(spell_dh_incorruptible_spirit);
+    RegisterSpellScript(spell_dh_preemptive_strike);
+    RegisterSpellScript(spell_dh_preemptive_strike_damage);
+    RegisterSpellScript(spell_dh_wounded_quarry);
 }
