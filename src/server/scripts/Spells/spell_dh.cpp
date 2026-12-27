@@ -235,6 +235,7 @@ enum DemonHunterSpells
     SPELL_DH_SHATTERED_SOULS_VENGEANCE             = 204254,
     SPELL_DH_SHEAR                                 = 203782,
     SPELL_DH_SHEAR_PASSIVE                         = 203783,
+    SPELL_DH_SINGULAR_STRIKES_TALENT               = 1272770,
     SPELL_DH_SHIFT_VISUAL_DEST                     = 1234818,
     SPELL_DH_SHIFT_CHARGE                          = 1242880,
     SPELL_DH_SIGIL_OF_CHAINS                       = 202138,
@@ -291,6 +292,7 @@ enum DemonHunterSpells
     SPELL_DH_VOIDBLADE_DAMAGE                      = 1245414,
     SPELL_DH_VOIDGLARE_BOON_ENERGIZE               = 1241922,
     SPELL_DH_VOIDGLARE_BOON_TALENT                 = 1240202,
+    SPELL_DH_VOIDRUSH_TALENT                       = 1272422,
     SPELL_DH_VOIDSTEP                              = 1223157,
     SPELL_DH_VOID_METAMORPHOSIS_BUFF               = 1217607,
     SPELL_DH_VOID_RAY_DAMAGE                       = 1213649,
@@ -2031,10 +2033,34 @@ class spell_dh_hungering_slash_damage : public SpellScript
             spell_dh_shattered_souls_base_lesser::CreateFragments(GetHitUnit(), GetCaster(), urand(1, 2));
     }
 
+    // Singular Strikes: more damage to the primary target, the selected enemy if it is hit
+    void SelectPrimaryTarget(std::list<WorldObject*>& targets)
+    {
+        if (targets.empty())
+            return;
+
+        ObjectGuid selected = GetCaster()->GetTarget();
+        auto itr = std::ranges::find(targets, selected, [](WorldObject const* target) { return target->GetGUID(); });
+        _primaryTarget = itr != targets.end() ? selected : targets.front()->GetGUID();
+    }
+
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* victim, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (victim->GetGUID() != _primaryTarget)
+            return;
+
+        if (AuraEffect const* singularStrikes = GetCaster()->GetAuraEffect(SPELL_DH_SINGULAR_STRIKES_TALENT, EFFECT_1))
+            AddPct(pctMod, singularStrikes->GetAmount());
+    }
+
     void Register() override
     {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_dh_hungering_slash_damage::SelectPrimaryTarget, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+        CalcDamage += SpellCalcDamageFn(spell_dh_hungering_slash_damage::HandleDamage);
         OnEffectHitTarget += SpellEffectFn(spell_dh_hungering_slash_damage::HandleSoulFragments, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
     }
+
+    ObjectGuid _primaryTarget;
 };
 
 // 1239519 - Hungering Slash (attached to 1246167 - The Hunt and 1245412 - Voidblade)
@@ -3794,6 +3820,21 @@ enum DemonHunterVoidScarredSpells
 
 namespace VoidScarred
 {
+    // Hungering Slash and Reaper's Toll that are still waiting to be used turn into each other when the form changes
+    void ReplaceEnabler(Unit* unit, uint32 oldEnabler, uint32 newEnabler)
+    {
+        Aura const* enabler = unit->GetAura(oldEnabler);
+        if (!enabler)
+            return;
+
+        int32 duration = enabler->GetDuration();
+        unit->RemoveAurasDueToSpell(oldEnabler);
+        unit->CastSpell(unit, newEnabler, CastSpellExtraArgsInit{
+            .TriggerFlags = DevourerSouls::TriggerFlags,
+            .SpellValueOverrides = { { SPELLVALUE_DURATION, duration } }
+        });
+    }
+
     void HandleEnterVoidMetamorphosis(Unit* unit)
     {
         if (!unit->HasAura(SPELL_DH_DEMONSURGE_TALENT))
@@ -3808,16 +3849,7 @@ namespace VoidScarred
         if (unit->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
             unit->CastSpell(unit, SPELL_DH_VOLATILE_INSTINCT_BUFF, DevourerSouls::TriggerFlags);
 
-        // A Hungering Slash that is still waiting to be used becomes Reaper's Toll
-        if (Aura const* hungeringSlash = unit->GetAura(SPELL_DH_HUNGERING_SLASH_ENABLER))
-        {
-            int32 duration = hungeringSlash->GetDuration();
-            unit->RemoveAurasDueToSpell(SPELL_DH_HUNGERING_SLASH_ENABLER);
-            unit->CastSpell(unit, SPELL_DH_REAPERS_TOLL_ENABLER, CastSpellExtraArgsInit{
-                .TriggerFlags = DevourerSouls::TriggerFlags,
-                .SpellValueOverrides = { { SPELLVALUE_DURATION, duration } }
-            });
-        }
+        ReplaceEnabler(unit, SPELL_DH_HUNGERING_SLASH_ENABLER, SPELL_DH_REAPERS_TOLL_ENABLER);
     }
 
     void HandleLeaveVoidMetamorphosis(Unit* unit)
@@ -3826,6 +3858,7 @@ namespace VoidScarred
         unit->RemoveAurasDueToSpell(SPELL_DH_DEMONIC_INTENSITY_DEVOURER_BUFF);
         unit->RemoveAurasDueToSpell(SPELL_DH_VOIDSURGE_DAMAGE);
         unit->RemoveAurasDueToSpell(SPELL_DH_VOLATILE_INSTINCT_BUFF);
+        ReplaceEnabler(unit, SPELL_DH_REAPERS_TOLL_ENABLER, SPELL_DH_HUNGERING_SLASH_ENABLER);
     }
 
     // Demonic Intensity: Collapsing Star resets the cooldown of The Hunt, whichever version of it was used last
@@ -4112,6 +4145,11 @@ class spell_dh_collapsing_star : public SpellScript
         caster->RemoveAurasDueToSpell(SPELL_DH_COLLAPSING_STAR_READY);
         DevourerSouls::UpdateCollapsingStarReady(caster);
         VoidScarred::HandleCollapsingStar(caster);
+
+        // Voidrush: Voidblade recharges 10 sec faster
+        if (AuraEffect const* voidrush = caster->GetAuraEffect(SPELL_DH_VOIDRUSH_TALENT, EFFECT_0))
+            caster->GetSpellHistory()->ModifyChargeRecoveryTime(sSpellMgr->AssertSpellInfo(SPELL_DH_VOIDBLADE, GetCastDifficulty())->ChargeCategoryId,
+                Milliseconds(-voidrush->GetAmountAsInt()));
 
         // Star Fragments
         if (AuraEffect const* starFragments = caster->GetAuraEffect(SPELL_DH_STAR_FRAGMENTS_TALENT, EFFECT_0))
