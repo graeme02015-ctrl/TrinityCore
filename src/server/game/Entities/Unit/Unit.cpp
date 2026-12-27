@@ -6847,6 +6847,20 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
     int32 overEnergize = damage - gain;
     victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, true);
     SendEnergizeSpellLog(victim, spellInfo->Id, gain, overEnergize, powerType);
+
+    // The client only adds the logged gain to the value it already has, so it can't recover on its own if it shows
+    // less power than it really has: once the server value is full the gain is always 0 and the client refuses to spend.
+    // Send the real value whenever the maximum was reached. It must follow the energize log, which would be added to it.
+    if (overEnergize > 0)
+    {
+        if (Player* player = victim->ToPlayer(); player && player->IsInWorld() && player->GetPowerIndex(powerType) < MAX_POWERS_PER_CLASS)
+        {
+            WorldPackets::Combat::PowerUpdate packet;
+            packet.Guid = player->GetGUID();
+            packet.Powers.emplace_back(player->GetPower(powerType), powerType);
+            player->SendDirectMessage(packet.Write());
+        }
+    }
 }
 
 int32 Unit::SpellDamageBonusDone(Unit* victim, SpellInfo const* spellProto, int32 pdamage, DamageEffectType damagetype, SpellEffectInfo const& spellEffectInfo, uint32 stack /*= 1*/, Spell* spell /*= nullptr*/, AuraEffect const* aurEff /*= nullptr*/) const
