@@ -5269,6 +5269,55 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->AttributesEx &= ~SPELL_ATTR1_IS_CHANNELLED;
     });
 
+    // Spite
+    ApplySpellFix({ 383852 }, [](SpellInfo* spellInfo)
+    {
+        // values in the client data are tenths of a percent
+        for (SpellEffIndex effIndex : { EFFECT_0, EFFECT_1 })
+        {
+            ApplySpellEffectFix(spellInfo, effIndex, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->BasePoints = 2.5f;
+            });
+        }
+    });
+
+    // Slayer's Malice
+    ApplySpellFix({ 444779 }, [](SpellInfo* spellInfo)
+    {
+        // EFFECT_0 is for Arms, EFFECT_1 for Fury, but both include Execute - remove it from one of them
+        ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->SpellClassMask.Set(0, 0x2000, 0, 0);
+        });
+    });
+
+    // Barbaric Training
+    ApplySpellFix({ 383082 }, [](SpellInfo* spellInfo)
+    {
+        // EFFECT_0 and EFFECT_1 are for Arms, EFFECT_4 and EFFECT_5 for Fury, but all include Whirlwind - remove it from one pair
+        for (SpellEffIndex effIndex : { EFFECT_4, EFFECT_5 })
+        {
+            ApplySpellEffectFix(spellInfo, effIndex, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->SpellClassMask.Set(0, 0x2000, 0, 0);
+            });
+        }
+    });
+
+    // Crushing Force
+    ApplySpellFix({ 382764 }, [](SpellInfo* spellInfo)
+    {
+        // critical strike damage bonus of Mortal Strike and Bloodthirst is a percentage, just like the one of Shield Slam
+        for (SpellEffIndex effIndex : { EFFECT_1, EFFECT_3 })
+        {
+            ApplySpellEffectFix(spellInfo, effIndex, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_ADD_PCT_MODIFIER;
+            });
+        }
+    });
+
     for (SpellInfo const& s : mSpellInfoMap)
     {
         SpellInfo* spellInfo = &const_cast<SpellInfo&>(s);

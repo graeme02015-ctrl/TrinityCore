@@ -513,14 +513,19 @@ class spell_warr_ashen_juggernaut : public AuraScript
 // 107574 - Avatar
 class spell_warr_avatar : public SpellScript
 {
-    void HandleRemoveImpairingAuras(SpellEffIndex /*effIndex*/) const
+    // each specialization has its own additional effect
+    template <ChrSpecialization Specialization>
+    void CheckSpecialization(WorldObject*& target) const
     {
-        GetCaster()->RemoveMovementImpairingAuras(true);
+        if (Player const* player = GetCaster()->ToPlayer(); player && player->GetPrimarySpecialization() != Specialization)
+            target = nullptr;
     }
 
     void Register() override
     {
-        OnEffectHitTarget += SpellEffectFn(spell_warr_avatar::HandleRemoveImpairingAuras, EFFECT_5, SPELL_EFFECT_SCRIPT_EFFECT);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_avatar::CheckSpecialization<ChrSpecialization::WarriorArms>, EFFECT_5, TARGET_UNIT_CASTER);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_avatar::CheckSpecialization<ChrSpecialization::WarriorFury>, EFFECT_6, TARGET_UNIT_CASTER);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_avatar::CheckSpecialization<ChrSpecialization::WarriorProtection>, EFFECT_7, TARGET_UNIT_CASTER);
     }
 };
 
@@ -1463,6 +1468,26 @@ class spell_warr_crashing_thunder : public SpellScript
     }
 };
 
+// 436707 - Crashing Thunder
+class spell_warr_crashing_thunder_talent : public AuraScript
+{
+    // no Rage cost, Rage generation and Barbaric Training for Thunder Clap are only for Fury
+    void CalculateAmount(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        Player const* player = GetUnitOwner()->ToPlayer();
+        if (!player || player->GetPrimarySpecialization() != ChrSpecialization::WarriorFury)
+            amount = 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_crashing_thunder_talent::CalculateAmount, EFFECT_4, SPELL_AURA_ADD_FLAT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_crashing_thunder_talent::CalculateAmount, EFFECT_5, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_crashing_thunder_talent::CalculateAmount, EFFECT_6, SPELL_AURA_ADD_FLAT_MODIFIER_BY_SPELL_LABEL);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_crashing_thunder_talent::CalculateAmount, EFFECT_7, SPELL_AURA_ADD_FLAT_MODIFIER_BY_SPELL_LABEL);
+    }
+};
+
 // 389306 - Critical Thinking
 class spell_warr_critical_thinking : public AuraScript
 {
@@ -1560,6 +1585,13 @@ class spell_warr_defensive_stance : public AuraScript
         return ValidateSpellEffect({ { spellInfo->Id, EFFECT_5 } });
     }
 
+    // Protection deals full damage
+    void CalculateDamageDone(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        if (Player const* player = GetUnitOwner()->ToPlayer(); player && player->GetPrimarySpecialization() == ChrSpecialization::WarriorProtection)
+            amount = 0;
+    }
+
     static void CalculateAbsorb(AuraScript const&, AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/)
     {
         amount = -1; // never used up
@@ -1579,6 +1611,7 @@ class spell_warr_defensive_stance : public AuraScript
 
     void Register() override
     {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_defensive_stance::CalculateDamageDone, EFFECT_1, SPELL_AURA_MOD_DAMAGE_PERCENT_DONE);
         DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_defensive_stance::CalculateAbsorb, EFFECT_3, SPELL_AURA_SCHOOL_ABSORB);
         OnEffectAbsorb += AuraEffectAbsorbFn(spell_warr_defensive_stance::HandleAbsorb, EFFECT_3);
     }
@@ -2617,7 +2650,7 @@ class spell_warr_lightning_strike : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellEffect({ { SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_2 } })
+        return ValidateSpellEffect({ { SPELL_WARRIOR_AVATAR_OF_THE_STORM, EFFECT_3 } })
             && ValidateSpellInfo({ SPELL_WARRIOR_GROUND_CURRENT, SPELL_WARRIOR_GROUND_CURRENT_DAMAGE, SPELL_WARRIOR_AVATAR });
     }
 
@@ -2629,8 +2662,16 @@ class spell_warr_lightning_strike : public SpellScript
 
         Aura const* avatarOfTheStorm = caster->GetAura(SPELL_WARRIOR_AVATAR_OF_THE_STORM);
         if (avatarOfTheStorm && !caster->HasAura(SPELL_WARRIOR_AVATAR) && roll_chance(avatarOfTheStorm->GetEffect(EFFECT_1)->GetAmount()))
+        {
+            // EFFECT_3 modifies the duration, but not for Fury
+            SpellInfo const* talentInfo = avatarOfTheStorm->GetSpellInfo();
+            int32 duration = talentInfo->GetEffect(EFFECT_2).CalcValueAsInt();
+            if (Player const* player = caster->ToPlayer(); !player || player->GetPrimarySpecialization() != ChrSpecialization::WarriorFury)
+                duration += talentInfo->GetEffect(EFFECT_3).CalcValueAsInt();
+
             caster->CastSpell(caster, SPELL_WARRIOR_AVATAR, MakeTriggeredArgs(GetSpell())
-                .AddSpellMod(SPELLVALUE_DURATION, avatarOfTheStorm->GetEffect(EFFECT_2)->GetAmountAsInt() * IN_MILLISECONDS));
+                .AddSpellMod(SPELLVALUE_DURATION, duration * IN_MILLISECONDS));
+        }
     }
 
     void Register() override
@@ -2951,9 +2992,9 @@ class spell_warr_powerful_enrage : public SpellScript
     bool Validate(SpellInfo const* spellInfo) override
     {
         return ValidateSpellInfo({ SPELL_WARRIOR_POWERFUL_ENRAGE })
-            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_4 } })
-            && spellInfo->GetEffect(EFFECT_3).IsAura(SPELL_AURA_ADD_PCT_MODIFIER) && spellInfo->GetEffect(EFFECT_3).MiscValue == int32(SpellModOp::HealingAndDamage)
-            && spellInfo->GetEffect(EFFECT_4).IsAura(SPELL_AURA_ADD_PCT_MODIFIER) && spellInfo->GetEffect(EFFECT_4).MiscValue == int32(SpellModOp::PeriodicHealingAndDamage);
+            && ValidateSpellEffect({ { spellInfo->Id, EFFECT_5 } })
+            && spellInfo->GetEffect(EFFECT_4).IsAura(SPELL_AURA_MASTERY)
+            && spellInfo->GetEffect(EFFECT_5).IsAura(SPELL_AURA_MOD_LEECH);
     }
 
     bool Load() override
@@ -2968,8 +3009,8 @@ class spell_warr_powerful_enrage : public SpellScript
 
     void Register() override
     {
-        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_powerful_enrage::HandlePowerfulEnrage, EFFECT_3, TARGET_UNIT_CASTER);
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_powerful_enrage::HandlePowerfulEnrage, EFFECT_4, TARGET_UNIT_CASTER);
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_powerful_enrage::HandlePowerfulEnrage, EFFECT_5, TARGET_UNIT_CASTER);
     }
 };
 
@@ -4719,14 +4760,15 @@ class spell_warr_tenderize : public AuraScript
 // 435607 - Thunder Blast
 class spell_warr_thunder_blast : public SpellScript
 {
-    static void PreventDefaultTargetObject(SpellScript const&, WorldObject*& target)
+    // the damage and Rage bonus of Thunder Blast is not used by Fury
+    void PreventDefaultTargetObject(WorldObject*& target) const
     {
-        target = nullptr;
+        if (Player const* player = GetCaster()->ToPlayer(); !player || player->GetPrimarySpecialization() == ChrSpecialization::WarriorFury)
+            target = nullptr;
     }
 
     void Register() override
     {
-        // unused effects
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_thunder_blast::PreventDefaultTargetObject, EFFECT_1, TARGET_UNIT_CASTER);
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_thunder_blast::PreventDefaultTargetObject, EFFECT_2, TARGET_UNIT_CASTER);
     }
@@ -5268,6 +5310,7 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_colossal_might_buff);
     RegisterSpellScript(spell_warr_colossus_smash);
     RegisterSpellScript(spell_warr_crashing_thunder);
+    RegisterSpellScript(spell_warr_crashing_thunder_talent);
     RegisterSpellScript(spell_warr_critical_thinking);
     RegisterSpellScript(spell_warr_crushing_combo);
     RegisterSpellScript(spell_warr_culling_cyclone);
