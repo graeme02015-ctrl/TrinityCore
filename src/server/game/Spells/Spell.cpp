@@ -9570,8 +9570,10 @@ bool WorldObjectSpellConeTargetCheck::operator()(WorldObject* target) const
     }
     else if (_spellInfo->HasAttribute(SPELL_ATTR0_CU_CONE_LINE))
     {
-        if (!_coneSrc.HasInLine(target, target->GetCombatReach(), _lineWidth))
-            return false;
+        // like cones, a line always hits targets that the caster stands inside of
+        if (!_caster->IsUnit() || !_caster->ToUnit()->IsWithinBoundaryRadius(target->ToUnit()))
+            if (!_coneSrc.HasInLine(target, target->GetCombatReach(), _lineWidth))
+                return false;
     }
     else
     {

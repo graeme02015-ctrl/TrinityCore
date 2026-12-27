@@ -6644,6 +6644,7 @@ enum DemonHunterFelScarredSpells
     SPELL_DH_DEMONSURGE_DAMAGE                     = 452416,
     SPELL_DH_DEMONSURGE_TRIGGER                    = 453323,
     SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY         = 1238696,
+    SPELL_DH_METAMORPHOSIS_LEAP                    = 201453,
     SPELL_DH_SET_FIRE_TO_THE_PAIN_DOT              = 453286,
     SPELL_DH_UNDYING_EMBERS_TALENT                 = 1272405
 };
@@ -6757,7 +6758,7 @@ class spell_dh_demonsurge_form : public AuraScript
     }
 
     // Also happens when Metamorphosis is cast while already in demon form. Demonic only extends an existing form.
-    void HandleApply(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/) const
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
     {
         Unit* target = GetTarget();
         if (!target->HasAura(SPELL_DH_DEMONSURGE_TALENT))
@@ -6766,10 +6767,25 @@ class spell_dh_demonsurge_form : public AuraScript
         target->RemoveAurasDueToSpell(SPELL_DH_DEMONSURGE_DAMAGE);
         spell_dh_demonsurge_talent::Ready(target, { SPELL_DH_ANNIHILATION, SPELL_DH_DEATH_SWEEP });
 
-        if (target->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
+        if (!target->HasAura(SPELL_DH_VOLATILE_INSTINCT_TALENT))
+            return;
+
+        // The leap of Metamorphosis disables abilities for 1 second and starts right after this aura is applied
+        // Explode after landing in that case
+        target->m_Events.AddEventAtOffset([target]
+        {
+            if (target->HasAura(SPELL_DH_METAMORPHOSIS_LEAP))
+                target->m_Events.AddEventAtOffset([target] { InduceDemonsurge(target); }, 500ms);
+            else
+                InduceDemonsurge(target);
+        }, 1ms);
+    }
+
+    static void InduceDemonsurge(Unit* target)
+    {
+        if (target->IsAlive() && target->HasAura(SPELL_DH_METAMORPHOSIS_TRANSFORM))
             target->CastSpell(target, SPELL_DH_DEMONSURGE_TRIGGER_LONG_DELAY, CastSpellExtraArgsInit{
-                .TriggerFlags = HavocTalents::TriggerFlags,
-                .TriggeringAura = aurEff
+                .TriggerFlags = HavocTalents::TriggerFlags | TRIGGERED_IGNORE_CASTER_AURAS
             });
     }
 

@@ -1010,6 +1010,11 @@ void Aura::RefreshTimers(bool resetPeriodicTimer)
         resetPeriodicTimer = false;
     }
 
+    // Rolling periodics keep ticking, otherwise refreshing them faster than their period would never let them deal damage
+    // Extra initial ticks are the exception, their amount is calculated with the tick on refresh
+    if (m_spellInfo->HasAttribute(SPELL_ATTR10_ROLLING_PERIODIC) && !m_spellInfo->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+        resetPeriodicTimer = false;
+
     RefreshDuration();
 
     Unit* caster = GetCaster();
