@@ -2011,9 +2011,19 @@ class spell_warr_execute_sudden_death : public SpellScript
         // tell the strikes that they were made with Sudden Death
         PreventHitDefaultEffect(effIndex);
 
-        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
-        args.SetCustomArg(spell_warr_execute::TriggerArgs{ .SuddenDeath = true });
-        GetCaster()->CastSpell(GetHitUnit(), GetEffectInfo(effIndex).TriggerSpell, args);
+        // like Spell::EffectTriggerSpell, the strikes must not reach the client before this spell itself does
+        Unit* caster = GetCaster();
+        caster->m_Events.AddEventAtOffset([caster, targetGuid = GetHitUnit()->GetGUID(), castId = GetSpell()->m_castId, spellId = GetEffectInfo(effIndex).TriggerSpell]
+        {
+            Unit* target = ObjectAccessor::GetUnit(*caster, targetGuid);
+            if (!target)
+                return;
+
+            CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+            args.SetOriginalCastId(castId);
+            args.SetCustomArg(spell_warr_execute::TriggerArgs{ .SuddenDeath = true });
+            caster->CastSpell(target, spellId, args);
+        }, 0ms);
     }
 
     void HandleAfterCast() const
