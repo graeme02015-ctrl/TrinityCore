@@ -11376,6 +11376,7 @@ bool Unit::InitTamedPet(Pet* pet, uint8 level, uint32 spell_id)
     // this enables pet details window (Shift+P)
     pet->InitPetCreateSpells();
     //pet->InitLevelupSpellsForLevel();
+    pet->SetSpecialization(Pet::GetDefaultSpecialization(pet->GetEntry(), player));
     pet->SetFullHealth();
 
     petStable.SetCurrentActivePetIndex(std::distance(petStable.ActivePets.begin(), freeActiveSlotItr));

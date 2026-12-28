@@ -133,8 +133,8 @@ std::pair<PetStable::PetInfo const*, PetSaveMode> Pet::GetLoadPetInfo(PetStable 
                 return { &stable.ActivePets[*slot].value(), *slot };
 
         if (slot >= PET_SAVE_FIRST_STABLE_SLOT && slot < PET_SAVE_LAST_STABLE_SLOT)
-            if (stable.StabledPets[*slot])
-                return { &stable.StabledPets[*slot].value(), *slot };
+            if (stable.StabledPets[*slot - PET_SAVE_FIRST_STABLE_SLOT])
+                return { &stable.StabledPets[*slot - PET_SAVE_FIRST_STABLE_SLOT].value(), *slot };
     }
     else if (petEntry)
     {
@@ -1976,6 +1976,22 @@ void Pet::RemoveSpecializationSpells(bool clearActionBar)
     unlearnSpells(unlearnedSpells, true, clearActionBar);
 }
 
+uint16 Pet::GetDefaultSpecialization(uint32 creatureEntry, Player const* owner)
+{
+    CreatureTemplate const* creatureInfo = sObjectMgr->GetCreatureTemplate(creatureEntry);
+    CreatureFamilyEntry const* family = creatureInfo ? sCreatureFamilyStore.LookupEntry(creatureInfo->family) : nullptr;
+    if (!family || family->PetTalentType < 0)
+        return 0;
+
+    uint32 classIndex = owner->HasAuraType(SPELL_AURA_OVERRIDE_PET_SPECS) ? PET_SPEC_OVERRIDE_CLASS_INDEX : 0;
+    for (uint32 i = 0; i < MAX_SPECIALIZATIONS; ++i)
+        if (ChrSpecializationEntry const* specialization = sDB2Manager.GetChrSpecializationByIndex(classIndex, i))
+            if (specialization->PetTalentType == family->PetTalentType)
+                return specialization->ID;
+
+    return 0;
+}
+
 void Pet::SetSpecialization(uint16 spec)
 {
     if (m_petSpecialization == spec)
@@ -1992,6 +2008,7 @@ void Pet::SetSpecialization(uint16 spec)
 
     m_petSpecialization = spec;
     LearnSpecializationSpells();
+    GetOwner()->UpdatePetSpecialization(m_charmInfo->GetPetNumber(), m_petSpecialization);
 
     // resend SMSG_PET_SPELLS_MESSAGE to remove old specialization spells from the pet action bar
     CleanupActionBar();
