@@ -3189,13 +3189,21 @@ class spell_hun_moonlight_chakram : public SpellScript
         for (int32 i = 0; i <= bounces; ++i)
         {
             AddPct(damagePct, bonusPct);
-            hunter->m_Events.AddEventAtOffset([hunter, damagePct, targetGuid = targets[i % targets.size()]]
+            hunter->m_Events.AddEventAtOffset([hunter, damagePct, targets, i]
             {
-                if (Unit* bounceTarget = ObjectAccessor::GetUnit(*hunter, targetGuid))
+                // continue with the next target if one died in the meantime
+                for (std::size_t j = 0; j < targets.size(); ++j)
+                {
+                    Unit* bounceTarget = ObjectAccessor::GetUnit(*hunter, targets[(i + j) % targets.size()]);
+                    if (!bounceTarget || !bounceTarget->IsAlive())
+                        continue;
+
                     hunter->CastSpell(bounceTarget, SPELL_HUNTER_MOONLIGHT_CHAKRAM_DAMAGE, CastSpellExtraArgsInit{
                         .TriggerFlags = TRIGGERED_FULL_MASK,
                         .CustomArg = HunterShotModifiers{ .DamagePct = damagePct }
                     });
+                    break;
+                }
             }, interval * i + 1ms);
         }
 
