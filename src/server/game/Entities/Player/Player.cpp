@@ -22834,7 +22834,7 @@ int32 Player::IsAffectedBySpellmod(SpellInfo const* spellInfo, SpellModifier con
                 return 0;
             break;
         case SpellModOp::CritChance: // mod crit to spells that can't crit
-            if (!spellInfo->HasAttribute(SPELL_ATTR0_CU_CAN_CRIT))
+            if (!spellInfo->HasAttribute(SPELL_ATTR0_CU_CAN_CRIT) && !spellInfo->HasAttribute(SPELL_ATTR8_PERIODIC_CAN_CRIT))
                 return 0;
             break;
         case SpellModOp::PointsIndex0: // check if spell has any effect at that index

@@ -3477,6 +3477,11 @@ void SpellInfo::_LoadSpellDiminishInfo()
 
     SpellDiminishInfo diminishInfo;
     diminishInfo.DiminishGroup = diminishingGroupCompute();
+
+    // family flags of stuns are shared with unrelated debuffs (Ravaged has the flag of Storm Bolt)
+    if (diminishInfo.DiminishGroup == DIMINISHING_STUN && !HasAura(SPELL_AURA_MOD_STUN))
+        diminishInfo.DiminishGroup = DIMINISHING_NONE;
+
     diminishInfo.DiminishReturnType = diminishingTypeCompute(diminishInfo.DiminishGroup);
     diminishInfo.DiminishMaxLevel = diminishingMaxLevelCompute(diminishInfo.DiminishGroup);
     diminishInfo.DiminishDurationLimit = diminishingLimitDurationCompute();

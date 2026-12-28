@@ -3036,6 +3036,17 @@ void BonusData::AddBonus(uint32 type, std::array<int32, 4> const& values)
             }
             break;
         }
+        case ITEM_BONUS_MODIFIED_CRAFTING_STAT:
+        {
+            // the first stat that the crafter could choose and that was not replaced yet
+            auto craftedStat = std::ranges::find_if(ItemStatType, [](int32 statType)
+            {
+                return statType == ITEM_MOD_MODIFIED_CRAFTING_STAT_1 || statType == ITEM_MOD_MODIFIED_CRAFTING_STAT_2;
+            });
+            if (values[0] && craftedStat != std::end(ItemStatType))
+                std::ranges::replace(ItemStatType, int32(*craftedStat), values[0]);
+            break;
+        }
         case ITEM_BONUS_QUALITY:
             if (!_state.HasQualityBonus)
             {

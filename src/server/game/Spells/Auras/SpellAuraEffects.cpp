@@ -851,6 +851,15 @@ SpellEffectValue AuraEffect::CalculateAmount(Unit* caster)
             // Remaining damage must roll over without percentage bonuses
             // They are applied again on every tick and would multiply the damage with each refresh
             SpellEffectValue flatDoneBonus = CalculateFlatDoneBonus(caster);
+
+            // The part of the duration that is too short for another tick must not be lost
+            double exactTicks = double(GetBase()->GetMaxDuration()) / _period;
+            if (GetSpellInfo()->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+                exactTicks += 1.0;
+
+            if (exactTicks > totalTicks)
+                amount += (amount + flatDoneBonus) * (exactTicks / totalTicks - 1.0);
+
             amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
             {
                 if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
