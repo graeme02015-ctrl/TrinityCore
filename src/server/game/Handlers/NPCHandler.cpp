@@ -184,6 +184,9 @@ void WorldSession::HandleGossipHelloOpcode(WorldPackets::NPC::Hello& packet)
         _player->SendAreaSpiritHealerTime(unit);
     }
 
+    // client opens the stable when the stable master changes, forget one that the client didn't close
+    _player->SetStableMaster(ObjectGuid::Empty);
+
     _player->PlayerTalkClass->ClearMenus();
 #ifdef ELUNA
     if (Eluna* e = GetPlayer()->GetEluna())
