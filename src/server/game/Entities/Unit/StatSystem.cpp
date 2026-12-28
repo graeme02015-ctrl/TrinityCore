@@ -354,7 +354,6 @@ void Player::UpdateMaxPower(Powers power)
 void Player::UpdateAttackPowerAndDamage(bool ranged)
 {
     float val2 = 0.0f;
-    float level = float(GetLevel());
 
     ChrClassesEntry const* entry = sChrClassesStore.AssertEntry(GetClass());
     AttackPowerModIndex unitMod = ranged ? AttackPowerModIndex::Ranged : AttackPowerModIndex::Melee;
@@ -374,7 +373,7 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
             val2 = strengthValue + agilityValue;
         }
         else
-            val2 = (level + std::max(GetStat(STAT_AGILITY), 0.0f)) * entry->RangedAttackPowerPerAgility;
+            val2 = std::max(GetStat(STAT_AGILITY), 0.0f) * entry->RangedAttackPowerPerAgility;
     }
     else
     {
@@ -1162,6 +1161,107 @@ void Creature::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, 
 #define ENTRY_GHOUL             26125
 #define ENTRY_BLOODWORM         28017
 
+struct OwnerCombatStatsCoefficients
+{
+    uint32 Entry;
+    float AttackPower;                                      // share of the owner's attack power
+    float AutoAttackDamage;                                 // multiplier of auto attack damage
+    uint32 AttackTime;
+    bool InheritsHaste = true;
+};
+
+// Damage scaling of temporary hunter pets is not present in client data, values come from combat logs
+static constexpr OwnerCombatStatsCoefficients HunterGuardianCombatStats[] =
+{
+    {  62005, 1.0f, 1.0f, 2000 },                           // Dire Beast
+    { 110063, 1.0f, 1.0f, 2000 },                           // Dire Beast
+    { 225190, 1.5f, 4.0f, 2000 },                           // Dark Hound
+    { 228224, 2.0f, 1.0f, 2000 },                           // Fenryr
+    { 228226, 2.0f, 1.0f, 2000 },                           // Hati
+    { 234018, 0.6f, 7.0f, 1500 },                           // Bear (Howl of the Pack Leader)
+    { 255153, 1.0f, 1.0f, 2000, false }                     // Dark Minion
+};
+
+static constexpr float HUNTER_PET_ATTACK_POWER_COEFFICIENT = 0.6f;
+static constexpr uint32 SPELL_HUNTER_PET_FRENZY = 1264934;
+
+void Guardian::InitOwnerCombatStats()
+{
+    m_ownerAttackPowerCoefficient = 0.0f;
+    m_autoAttackDamageMultiplier = 1.0f;
+
+    Player const* owner = m_owner->ToPlayer();
+    if (!owner || owner->GetClass() != CLASS_HUNTER)
+        return;
+
+    if (IsHunterPet())
+        m_ownerAttackPowerCoefficient = HUNTER_PET_ATTACK_POWER_COEFFICIENT;
+    else
+    {
+        auto itr = std::ranges::find(HunterGuardianCombatStats, GetEntry(), &OwnerCombatStatsCoefficients::Entry);
+        if (itr == std::ranges::end(HunterGuardianCombatStats))
+            return;
+
+        m_ownerAttackPowerCoefficient = itr->AttackPower;
+        m_autoAttackDamageMultiplier = itr->AutoAttackDamage;
+        m_inheritsOwnerHaste = itr->InheritsHaste;
+        SetBaseAttackTime(BASE_ATTACK, itr->AttackTime);
+    }
+
+    // damage bonuses must affect auto attacks of guardians too
+    SetCanModifyStats(true);
+
+    // auto attacks only scale with attack power
+    SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, 0.0f);
+    SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, 0.0f);
+}
+
+WeaponAttackType Guardian::GetOwnerCombatStatsAttackType() const
+{
+    return m_owner->m_unitData->RangedWeaponAttackPower > m_owner->m_unitData->MainHandWeaponAttackPower ? RANGED_ATTACK : BASE_ATTACK;
+}
+
+void Guardian::UpdateOwnerCombatStats()
+{
+    if (!HasOwnerCombatStats())
+        return;
+
+    if (m_ownerAttackPower != m_owner->GetTotalAttackPowerValue(GetOwnerCombatStatsAttackType()))
+        UpdateAttackPowerAndDamage();
+
+    m_modMeleeHitChance = m_owner->m_modMeleeHitChance;
+    m_modRangedHitChance = m_owner->m_modRangedHitChance;
+    m_modSpellHitChance = m_owner->m_modSpellHitChance;
+
+    // only haste is inherited, not other attack speed bonuses
+    float castSpeedPct = 0.0f;
+    if (m_inheritsOwnerHaste)
+        castSpeedPct = (1.0f / std::max(*m_owner->m_unitData->ModCastingSpeed, 0.01f) - 1.0f) * 100.0f;
+
+    float attackSpeedPct = castSpeedPct;
+    if (IsHunterPet())
+        if (AuraEffect const* frenzy = m_owner->GetAuraEffect(SPELL_HUNTER_PET_FRENZY, EFFECT_0))
+            attackSpeedPct = (100.0f + castSpeedPct) * (100.0f + frenzy->GetAmount()) / 100.0f - 100.0f;
+
+    if (std::fabs(attackSpeedPct - m_ownerAttackSpeedPct) > 0.01f)
+    {
+        if (m_ownerAttackSpeedPct)
+            ApplyAttackTimePercentMod(BASE_ATTACK, m_ownerAttackSpeedPct, false);
+        m_ownerAttackSpeedPct = attackSpeedPct;
+        if (m_ownerAttackSpeedPct)
+            ApplyAttackTimePercentMod(BASE_ATTACK, m_ownerAttackSpeedPct, true);
+    }
+
+    if (std::fabs(castSpeedPct - m_ownerCastSpeedPct) > 0.01f)
+    {
+        if (m_ownerCastSpeedPct)
+            ApplyCastTimePercentMod(m_ownerCastSpeedPct, false);
+        m_ownerCastSpeedPct = castSpeedPct;
+        if (m_ownerCastSpeedPct)
+            ApplyCastTimePercentMod(m_ownerCastSpeedPct, true);
+    }
+}
+
 bool Guardian::UpdateStats(Stats stat)
 {
     // value = ((base_value * base_pct) + total_value) * total_pct
@@ -1328,7 +1428,9 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     float bonusAP = 0.0f;
     AttackPowerModIndex unitMod = AttackPowerModIndex::Melee;
 
-    if (GetEntry() == ENTRY_IMP)                                   // imp's attack power
+    if (HasOwnerCombatStats())
+        val = 0.0f;
+    else if (GetEntry() == ENTRY_IMP)                                   // imp's attack power
         val = GetStat(STAT_STRENGTH) - 10.0f;
     else
         val = 2 * GetStat(STAT_STRENGTH) - 20.0f;
@@ -1336,11 +1438,10 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     Player* owner = GetOwner() ? GetOwner()->ToPlayer() : nullptr;
     if (owner)
     {
-        if (IsHunterPet())                      //hunter pets benefit from owner's attack power
+        if (HasOwnerCombatStats())              //hunter pets benefit from owner's attack power
         {
-            float mod = 1.0f;                                                 //Hunter contribution modifier
-            bonusAP = owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.22f * mod;
-            SetBonusDamage(int32(owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.1287f * mod));
+            m_ownerAttackPower = owner->GetTotalAttackPowerValue(GetOwnerCombatStatsAttackType());
+            bonusAP = m_ownerAttackPower * m_ownerAttackPowerCoefficient;
         }
         else if (IsPetGhoul()) //ghouls benefit from deathknight's attack power (may be summon pet or not)
         {
@@ -1384,6 +1485,10 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     SetAttackPowerModNeg(int32(attPowerModNeg));
     SetAttackPowerMultiplier(attPowerMultiplier);
 
+    // some of them use ranged abilities
+    if (HasOwnerCombatStats())
+        SetRangedAttackPower(int32(base_attPower));
+
     //automatically update weapon damage after attack power modification
     UpdateDamagePhysical(BASE_ATTACK);
 }
@@ -1416,8 +1521,10 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
     float att_speed = float(GetBaseAttackTime(BASE_ATTACK))/1000.0f;
 
-    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / 3.5f * att_speed + bonusDamage;
-    float base_pct    = GetPctModifierValue(unitMod, BASE_PCT);
+    float attackPowerPerDps = HasOwnerCombatStats() ? 6.0f : 3.5f;
+
+    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / attackPowerPerDps * att_speed + bonusDamage;
+    float base_pct    = GetPctModifierValue(unitMod, BASE_PCT) * m_autoAttackDamageMultiplier;
     float total_value = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float total_pct   = GetPctModifierValue(unitMod, TOTAL_PCT);
 

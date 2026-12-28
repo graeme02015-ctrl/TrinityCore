@@ -5551,6 +5551,67 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_2, {}, {});
     });
 
+    // Kill Cleave
+    // Beast Cleave
+    // Cobra Cleave
+    ApplySpellFix({ 118459, 389448, 1299409 }, [](SpellInfo* spellInfo)
+    {
+        // copied damage is already reduced by armor
+        spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
+    });
+
+    // Kill Cleave
+    // Beast Cleave
+    // Wild Thrash
+    // Cobra Cleave
+    ApplySpellFix({ 118459, 389448, 1264355, 1299409 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Multi-Shot
+    ApplySpellFix({ 257620 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, 2643, EFFECT_0, {}, {});
+    });
+
+    // Boar Charge
+    ApplySpellFix({ 471938 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Lunar Storm
+    ApplySpellFix({ 1253733 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, {}, {}, {});
+    });
+
+    // Boomstick
+    ApplySpellFix({ 1261215 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 1261193, EFFECT_1, {}, {});
+    });
+
+    // Raptor Swipe
+    ApplySpellFix({ 1262293 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Bestial Wrath
+    ApplySpellFix({ 344572 }, [](SpellInfo* spellInfo)
+    {
+        // pets are hitting their target even if they did not reach it yet
+        spellInfo->RangeEntry = sSpellRangeStore.LookupEntry(6); // 100yd
+    });
+
+    // Twilight Requiem
+    ApplySpellFix({ 1266096 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, 1264904, EFFECT_0, {}, {});
+    });
+
     // Explosive Shot
     ApplySpellFix({ 212680 }, [](SpellInfo* spellInfo)
     {

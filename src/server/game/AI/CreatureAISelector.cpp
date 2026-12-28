@@ -86,7 +86,7 @@ namespace FactorySelector
     CreatureAI* SelectAI(Creature* creature)
     {
         // special pet case, if a tamed creature uses AIName (example SmartAI) we need to override it
-        if (creature->IsPet())
+        if (creature->IsPet() || creature->IsHunterPet())
             return ASSERT_NOTNULL(sCreatureAIRegistry->GetRegistryItem("PetAI"))->Create(creature);
 
         // scriptname in db
@@ -106,7 +106,7 @@ namespace FactorySelector
 
     uint32 GetSelectedAIId(Creature const* creature)
     {
-        if (creature->IsPet())
+        if (creature->IsPet() || creature->IsHunterPet())
         {
             auto const* registry = ASSERT_NOTNULL(sCreatureAIRegistry->GetRegistryItem("PetAI"));
             auto const* factory = dynamic_cast<SelectableAI<Creature, CreatureAI> const*>(registry);

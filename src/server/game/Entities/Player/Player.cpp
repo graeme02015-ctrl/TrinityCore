@@ -30701,6 +30701,95 @@ Guild const* Player::GetGuild() const
     return guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
 }
 
+Guardian* Player::SummonStabledPet(uint32 spellId, Milliseconds duration)
+{
+    PetStable const* petStable = GetPetStable();
+    if (!petStable)
+        return nullptr;
+
+    // The first slot after active pets is the bonus slot shown for Animal Companion in the stable, every other slot is only a fallback
+    PetStable::PetInfo const* petInfo = nullptr;
+    auto isUnused = [&](PetStable::PetInfo const& candidate)
+    {
+        if (!sObjectMgr->GetCreatureTemplate(candidate.CreatureId))
+            return false;
+
+        if (PetStable::PetInfo const* currentPet = petStable->GetCurrentPet())
+            if (currentPet->PetNumber == candidate.PetNumber)
+                return false;
+
+        return std::ranges::none_of(m_Controlled, [&](Unit const* controlled)
+        {
+            return controlled->IsHunterPet() && !controlled->IsPet() && controlled->GetEntry() == candidate.CreatureId
+                && controlled->GetNativeDisplayId() == candidate.DisplayId;
+        });
+    };
+
+    auto selectPet = [&](auto const& slots)
+    {
+        for (Optional<PetStable::PetInfo> const& slot : slots)
+        {
+            if (petInfo)
+                break;
+
+            if (slot && slot->Type == HUNTER_PET && isUnused(*slot))
+                petInfo = &*slot;
+        }
+    };
+
+    selectPet(std::span(petStable->StabledPets).first(1));
+    selectPet(petStable->ActivePets);
+    selectPet(petStable->StabledPets);
+
+    if (!petInfo)
+        petInfo = petStable->GetCurrentPet();
+
+    if (!petInfo)
+        return nullptr;
+
+    Map* map = GetMap();
+    Position position;
+    GetClosePoint(position.m_positionX, position.m_positionY, position.m_positionZ, GetCombatReach(), PET_FOLLOW_DIST, float(M_PI) * 1.5f);
+    position.SetOrientation(GetOrientation());
+
+    constexpr uint32 SUMMON_PROPERTIES_GUARDIAN = 61;
+    InitialPhaseShift phaseShift;
+    phaseShift = this;
+    std::unique_ptr<Guardian> summon = std::make_unique<Guardian>(sSummonPropertiesStore.AssertEntry(SUMMON_PROPERTIES_GUARDIAN), this, false);
+    if (!summon->Create(map->GenerateLowGuid<HighGuid::Creature>(), map, phaseShift, petInfo->CreatureId, position, nullptr, 0, true))
+        return nullptr;
+
+    summon->SetCreatedBySpell(spellId);
+    summon->SetHomePosition(position);
+    summon->InitStats(this, duration);
+    if (!duration.count())
+        summon->SetTempSummonType(TEMPSUMMON_DEAD_DESPAWN);
+
+    summon->InitStabledPet(*petInfo);
+    summon->SetFollowAngle(float(M_PI) * 1.5f);
+
+    if (!map->AddToMap(summon->ToCreature()))
+    {
+        // InitStats already registered it as controlled by this player
+        SetMinion(summon.get(), false);
+        return nullptr;
+    }
+
+    Guardian* guardian = summon.release();
+    guardian->InitSummon(this);
+    guardian->SetReactState(REACT_DEFENSIVE);
+
+    if (Pet const* pet = GetPet())
+    {
+        guardian->SetReactState(pet->GetReactState());
+        if (Unit* victim = pet->GetVictim())
+            if (guardian->IsAIEnabled())
+                guardian->AI()->AttackStart(victim);
+    }
+
+    return guardian;
+}
+
 Pet* Player::SummonPet(uint32 entry, Optional<PetSaveMode> slot, float x, float y, float z, float ang, uint32 duration, bool* isNew /*= nullptr*/)
 {
     PetStable& petStable = GetOrInitPetStable();
@@ -31170,6 +31259,9 @@ void Player::UpdateAverageItemLevelTotal()
     std::tuple<InventoryType, uint32, ObjectGuid> const& mainHand = bestItemLevels[EQUIPMENT_SLOT_MAINHAND];
     if (!m_canTitanGrip && std::get<0>(mainHand) == INVTYPE_2HWEAPON)
         sum += std::get<1>(mainHand);
+    else if (Item const* mainHandItem = GetItemByGuid(std::get<2>(mainHand)))
+        if (mainHandItem->GetTemplate()->IsRangedWeapon() && mainHandItem->GetTemplate()->GetSubClass() != ITEM_SUBCLASS_WEAPON_WAND)
+            sum += std::get<1>(mainHand);
 
     sum /= 16.0f;
     SetAverageItemLevel(sum, AvgItemLevelCategory::Base);
@@ -31194,7 +31286,8 @@ void Player::UpdateAverageItemLevelEquipped()
                 IsUsingPvpItemLevels(), azeriteLevel, 0);
             totalItemLevel += itemLevel;
             totalItemLevelEffective += itemLevelEffective;
-            if (!m_canTitanGrip && i == EQUIPMENT_SLOT_MAINHAND && pItem->GetTemplate()->GetInventoryType() == INVTYPE_2HWEAPON) // 2h weapon counts twice
+            if (i == EQUIPMENT_SLOT_MAINHAND && ((!m_canTitanGrip && pItem->GetTemplate()->GetInventoryType() == INVTYPE_2HWEAPON)
+                || (pItem->GetTemplate()->IsRangedWeapon() && pItem->GetTemplate()->GetSubClass() != ITEM_SUBCLASS_WEAPON_WAND))) // 2h weapon counts twice
             {
                 totalItemLevel += itemLevel;
                 totalItemLevelEffective += itemLevelEffective;

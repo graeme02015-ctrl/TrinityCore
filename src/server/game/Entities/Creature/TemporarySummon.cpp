@@ -518,7 +518,8 @@ std::string Minion::GetDebugInfo() const
 }
 
 Guardian::Guardian(SummonPropertiesEntry const* properties, Unit* owner, bool isWorldObject) : Minion(properties, owner, isWorldObject)
-, m_bonusSpellDamage(0)
+, m_bonusSpellDamage(0), m_ownerAttackPowerCoefficient(0.0f), m_autoAttackDamageMultiplier(1.0f), m_ownerAttackPower(0.0f)
+, m_ownerAttackSpeedPct(0.0f), m_ownerCastSpeedPct(0.0f), m_isAnimalCompanion(false)
 {
     memset(m_statFromOwner, 0, sizeof(float)*MAX_STATS);
     m_unitTypeMask |= UNIT_MASK_GUARDIAN;
@@ -551,6 +552,55 @@ void Guardian::InitSummon(WorldObject* summoner)
     {
         GetOwner()->ToPlayer()->CharmSpellInitialize();
     }
+}
+
+void Guardian::Update(uint32 diff)
+{
+    if (IsInWorld() && IsAlive())
+    {
+        if (IsAnimalCompanion())
+        {
+            // leaves together with the pet it accompanies
+            Pet const* pet = m_owner->IsPlayer() ? m_owner->ToPlayer()->GetPet() : nullptr;
+            if (!pet || !pet->IsAlive() || !m_owner->HasAuraType(SPELL_AURA_SUMMON_ANIMAL_COMPANION)
+                || !IsWithinDistInMap(m_owner, GetMap()->GetVisibilityRange()))
+            {
+                UnSummon();
+                return;
+            }
+
+            if (GetReactState() != pet->GetReactState())
+                SetReactState(pet->GetReactState());
+        }
+
+        UpdateOwnerCombatStats();
+    }
+
+    Minion::Update(diff);
+}
+
+void Guardian::InitStabledPet(PetStable::PetInfo const& petInfo)
+{
+    m_unitTypeMask |= UNIT_MASK_HUNTER_PET;
+
+    // forget everything the wild version of the creature does
+    std::fill(std::begin(m_spells), std::end(m_spells), 0);
+    RemoveAllAuras();
+    ReplaceAllNpcFlags(UNIT_NPC_FLAG_NONE);
+    ReplaceAllNpcFlags2(UNIT_NPC_FLAG_2_NONE);
+    ReplaceAllUnitFlags(UNIT_FLAG_PLAYER_CONTROLLED);
+    ReplaceAllUnitFlags2(UNIT_FLAG2_REGENERATE_POWER);
+    ReplaceAllUnitFlags3(UnitFlags3(0));
+
+    SetName(petInfo.Name);
+    SetDisplayId(petInfo.DisplayId, true);
+    SetClass(CLASS_WARRIOR);
+    SetGender(GENDER_NONE);
+    SetSheath(SHEATH_STATE_MELEE);
+
+    InitStatsForLevel(m_owner->GetLevel());
+    UpdateAllStats();
+    SetFullHealth();
 }
 
 std::string Guardian::GetDebugInfo() const

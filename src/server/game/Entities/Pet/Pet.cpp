@@ -62,6 +62,8 @@ Pet::Pet(Player* owner, PetType type) :
 
     m_name = "Pet";
     m_focusRegenTimer = PET_FOCUS_REGEN_INTERVAL;
+    m_focusFraction = 0.0f;
+    m_animalCompanionTimer = 0;
 }
 
 Pet::~Pet() = default;
@@ -678,7 +680,7 @@ void Pet::Update(uint32 diff)
                     switch (GetPowerType())
                     {
                         case POWER_FOCUS:
-                            Regenerate(POWER_FOCUS);
+                            RegenerateFocus();
                             m_focusRegenTimer += PET_FOCUS_REGEN_INTERVAL - diff;
                             if (!m_focusRegenTimer) ++m_focusRegenTimer;
 
@@ -700,12 +702,57 @@ void Pet::Update(uint32 diff)
                     }
                 }
             }
+
+            if (IsHunterPet())
+                UpdateAnimalCompanion(diff);
+
+            UpdateOwnerCombatStats();
             break;
         }
         default:
             break;
     }
     Creature::Update(diff);
+}
+
+void Pet::RegenerateFocus()
+{
+    if (GetPower(POWER_FOCUS) >= GetMaxPower(POWER_FOCUS))
+        return;
+
+    // pets regenerate 25% faster than their owner
+    float focus = GetOwner()->GetPowerRegen(POWER_FOCUS) * 1.25f * PET_FOCUS_REGEN_INTERVAL / float(IN_MILLISECONDS);
+    focus *= GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, POWER_FOCUS);
+    focus += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_POWER_REGEN, POWER_FOCUS) * float(PET_FOCUS_REGEN_INTERVAL) / (5 * IN_MILLISECONDS);
+    focus += m_focusFraction;
+
+    m_focusFraction = focus - std::floor(focus);
+    ModifyPower(POWER_FOCUS, int32(focus));
+}
+
+void Pet::UpdateAnimalCompanion(uint32 diff)
+{
+    if (m_animalCompanionTimer > diff)
+    {
+        m_animalCompanionTimer -= diff;
+        return;
+    }
+
+    m_animalCompanionTimer = 1 * IN_MILLISECONDS;
+
+    Player* owner = GetOwner();
+    if (!owner->IsAlive() || owner->IsPetNeedBeTemporaryUnsummoned())
+        return;
+
+    Unit::AuraEffectList const& callCompanionAuras = owner->GetAuraEffectsByType(SPELL_AURA_SUMMON_ANIMAL_COMPANION);
+    if (callCompanionAuras.empty())
+        return;
+
+    for (Unit const* controlled : owner->m_Controlled)
+        if (controlled->IsGuardian() && static_cast<Guardian const*>(controlled)->IsAnimalCompanion())
+            return;
+
+    owner->CastSpell(owner, callCompanionAuras.front()->GetSpellEffectInfo().TriggerSpell, TRIGGERED_FULL_MASK);
 }
 
 void Pet::Remove(PetSaveMode mode, bool returnreagent)
@@ -1091,7 +1138,10 @@ bool Guardian::InitStatsForLevel(uint8 petlevel)
         }
     }
 
+    InitOwnerCombatStats();
+
     UpdateAllStats();
+    UpdateOwnerCombatStats();
 
     SetFullHealth();
     SetFullPower(POWER_MANA);

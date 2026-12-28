@@ -1011,15 +1011,34 @@ void Aura::RefreshTimers(bool resetPeriodicTimer)
     }
 
     // Rolling periodics keep ticking, otherwise refreshing them faster than their period would never let them deal damage
-    // Extra initial ticks are the exception, their amount is calculated with the tick on refresh
-    if (m_spellInfo->HasAttribute(SPELL_ATTR10_ROLLING_PERIODIC) && !m_spellInfo->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+    bool isRolling = m_spellInfo->HasAttribute(SPELL_ATTR10_ROLLING_PERIODIC);
+    if (isRolling)
         resetPeriodicTimer = false;
 
     RefreshDuration();
 
     Unit* caster = GetCaster();
+    int32 timeToNextTick = 0;
     for (AuraEffect* aurEff : GetAuraEffects())
+    {
+        int32 timeToTick = aurEff->GetTimeToNextTick();
         aurEff->CalculatePeriodic(caster, resetPeriodicTimer, false);
+
+        if (isRolling && aurEff->IsPeriodic())
+        {
+            timeToTick = std::min(timeToTick, aurEff->GetPeriod());
+            aurEff->SetPeriodicTimer(aurEff->GetPeriod() - timeToTick);
+            timeToNextTick = std::max(timeToNextTick, timeToTick);
+
+            // Extra initial tick happens in addition to those that are already scheduled
+            if (m_spellInfo->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+                aurEff->SetPeriodicTimer(2 * aurEff->GetPeriod() - timeToTick);
+        }
+    }
+
+    // Full duration begins after the tick that was already in progress
+    if (timeToNextTick && !IsPermanent())
+        SetDuration(GetDuration() + timeToNextTick);
 }
 
 void Aura::AddStackDropTime(TimePoint dropTime, int32 stacks)
@@ -1056,6 +1075,17 @@ void Aura::SetLastStackDuration(int32 duration)
     int32 stackAmount = latestStacksItr->StackAmount;
     m_stackDropTimes.erase(latestStacksItr);
     AddStackDropTime(GameTime::Now() + Milliseconds(duration), stackAmount);
+}
+
+void Aura::ExtendStackDurations(Milliseconds duration)
+{
+    Trinity::Containers::FlatSet<AuraStackDropInfo> stackDropTimes = std::exchange(m_stackDropTimes, {});
+    for (AuraStackDropInfo const& stacks : stackDropTimes)
+        AddStackDropTime(stacks.DropTime + duration, stacks.StackAmount);
+
+    int32 newDuration = GetDuration() + int32(duration.count());
+    SetMaxDuration(std::max(GetMaxDuration(), newDuration));
+    SetDuration(newDuration);
 }
 
 void Aura::SetCharges(uint8 charges)
