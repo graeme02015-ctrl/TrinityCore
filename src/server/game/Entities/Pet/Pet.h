@@ -132,6 +132,7 @@ class TC_GAME_API Pet final : public Guardian
 
         uint16 GetSpecialization() const { return m_petSpecialization; }
         void SetSpecialization(uint16 spec);
+        static uint16 GetDefaultSpecialization(uint32 creatureEntry, Player const* owner);
         void LearnSpecializationSpells();
         void RemoveSpecializationSpells(bool clearActionBar);
 

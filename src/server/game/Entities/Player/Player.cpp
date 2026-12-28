@@ -18794,6 +18794,8 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
 
     uint32 extraflags = fields.extra_flags;
 
+    // client doesn't open the stable and doesn't move pets there without slots
+    SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::NumStableSlots), uint8(MAX_PET_STABLES));
     _LoadPetStable(fields.summonedPetNumber, holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_PET_SLOTS));
 
     // companion pet summoned at last logout, resummoned once the player is in world
@@ -29861,6 +29863,41 @@ void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slo
     ufPet.ModifyValue(&UF::StablePetInfo::ExperienceLevel).SetValue(pet.Level);
     ufPet.ModifyValue(&UF::StablePetInfo::PetFlags).SetValue(flags);
     ufPet.ModifyValue(&UF::StablePetInfo::Name).SetValue(pet.Name);
+    ufPet.ModifyValue(&UF::StablePetInfo::Specialization).SetValue(pet.SpecializationId);
+}
+
+void Player::UpdatePetName(uint32 petNumber, std::string const& name)
+{
+    if (!m_activePlayerData->PetStable.has_value())
+        return;
+
+    int32 index = m_activePlayerData->PetStable->Pets.FindIndexIf([petNumber](UF::StablePetInfo const& pet) { return pet.PetNumber == petNumber; });
+    if (index >= 0)
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData)
+            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+            .ModifyValue(&UF::StableInfo::Pets, index)
+            .ModifyValue(&UF::StablePetInfo::Name), name);
+}
+
+void Player::UpdatePetSpecialization(uint32 petNumber, uint16 specializationId)
+{
+    // the stable window sorts pets by specialization
+    if (!m_petStable)
+        return;
+
+    for (Optional<PetStable::PetInfo>& pet : m_petStable->ActivePets)
+        if (pet && pet->PetNumber == petNumber)
+            pet->SpecializationId = specializationId;
+
+    if (!m_activePlayerData->PetStable.has_value())
+        return;
+
+    int32 index = m_activePlayerData->PetStable->Pets.FindIndexIf([petNumber](UF::StablePetInfo const& pet) { return pet.PetNumber == petNumber; });
+    if (index >= 0)
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData)
+            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+            .ModifyValue(&UF::StableInfo::Pets, index)
+            .ModifyValue(&UF::StablePetInfo::Specialization), specializationId);
 }
 
 void Player::SetPetSlot(uint32 petNumber, PetSaveMode dstPetSlot)
@@ -30290,6 +30327,9 @@ void Player::_LoadPetStable(uint32 summonedPetNumber, PreparedQueryResult result
             petInfo.CreatedBySpellId = fields[13].GetUInt32();
             petInfo.Type = PetType(fields[14].GetUInt8());
             petInfo.SpecializationId = fields[15].GetUInt16();
+            // pets tamed before new pets received a specialization
+            if (!petInfo.SpecializationId && petInfo.Type == HUNTER_PET)
+                petInfo.SpecializationId = Pet::GetDefaultSpecialization(petInfo.CreatureId, this);
             if (slot >= PET_SAVE_FIRST_ACTIVE_SLOT && slot < PET_SAVE_LAST_ACTIVE_SLOT)
             {
                 m_petStable->ActivePets[slot] = std::move(petInfo);
@@ -30701,7 +30741,7 @@ Guild const* Player::GetGuild() const
     return guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
 }
 
-Guardian* Player::SummonStabledPet(uint32 spellId, Milliseconds duration)
+PetStable::PetInfo const* Player::GetUnusedStabledPet() const
 {
     PetStable const* petStable = GetPetStable();
     if (!petStable)
@@ -30741,9 +30781,11 @@ Guardian* Player::SummonStabledPet(uint32 spellId, Milliseconds duration)
     selectPet(petStable->ActivePets);
     selectPet(petStable->StabledPets);
 
-    if (!petInfo)
-        petInfo = petStable->GetCurrentPet();
+    return petInfo;
+}
 
+Guardian* Player::SummonStabledPet(PetStable::PetInfo const* petInfo, uint32 spellId, Milliseconds duration)
+{
     if (!petInfo)
         return nullptr;
 
