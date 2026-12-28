@@ -575,7 +575,9 @@ namespace WorldPackets
         class TabardVendorActivate;
         class TrainerBuySpell;
         class RequestStabledPets;
+        class SetPetFavorite;
         class SetPetSlot;
+        class SetPetSpecialization;
     }
 
     namespace Party
@@ -1498,6 +1500,8 @@ class TC_GAME_API WorldSession
         void HandleBinderActivateOpcode(WorldPackets::NPC::Hello& packet);
         void HandleRequestStabledPets(WorldPackets::NPC::RequestStabledPets& packet);
         void HandleSetPetSlot(WorldPackets::NPC::SetPetSlot& setPetSlot);
+        void HandleSetPetSpecialization(WorldPackets::NPC::SetPetSpecialization& setPetSpecialization);
+        void HandleSetPetFavorite(WorldPackets::NPC::SetPetFavorite& setPetFavorite);
 
         void HandleCanDuel(WorldPackets::Duel::CanDuel& packet);
         void HandleDuelResponseOpcode(WorldPackets::Duel::DuelResponse& duelResponse);

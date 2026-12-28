@@ -295,6 +295,29 @@ namespace WorldPackets
             uint32 PetNumber = 0;
             uint8 DestSlot = 0;
         };
+
+        class SetPetSpecialization final : public ClientPacket
+        {
+        public:
+            explicit SetPetSpecialization(WorldPacket&& packet) : ClientPacket(CMSG_SET_PET_SPECIALIZATION, std::move(packet)) { }
+
+            void Read() override;
+
+            ObjectGuid StableMaster;
+            uint32 PetNumber = 0;
+            uint16 SpecID = 0;
+        };
+
+        class SetPetFavorite final : public ClientPacket
+        {
+        public:
+            explicit SetPetFavorite(WorldPacket&& packet) : ClientPacket(CMSG_SET_PET_FAVORITE, std::move(packet)) { }
+
+            void Read() override;
+
+            uint8 Slot = 0;
+            bool Favorite = false;
+        };
     }
 }
 

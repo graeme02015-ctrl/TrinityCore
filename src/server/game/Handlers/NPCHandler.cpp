@@ -430,6 +430,22 @@ void WorldSession::HandleSetPetSlot(WorldPackets::NPC::SetPetSlot& setPetSlot)
     _player->SetPetSlot(setPetSlot.PetNumber, PetSaveMode(setPetSlot.DestSlot));
 }
 
+void WorldSession::HandleSetPetSpecialization(WorldPackets::NPC::SetPetSpecialization& setPetSpecialization)
+{
+    if (!CheckStableMaster(setPetSpecialization.StableMaster))
+    {
+        SendPetStableResult(StableResult::NotStableMaster);
+        return;
+    }
+
+    _player->SetPetSpecialization(setPetSpecialization.PetNumber, setPetSpecialization.SpecID);
+}
+
+void WorldSession::HandleSetPetFavorite(WorldPackets::NPC::SetPetFavorite& setPetFavorite)
+{
+    _player->SetPetFavorite(PetSaveMode(setPetFavorite.Slot), setPetFavorite.Favorite);
+}
+
 void WorldSession::HandleRepairItemOpcode(WorldPackets::Item::RepairItem& packet)
 {
     TC_LOG_DEBUG("network", "WORLD: CMSG_REPAIR_ITEM: Npc {}, Item {}, UseGuildBank: {}",

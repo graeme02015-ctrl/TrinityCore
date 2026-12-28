@@ -45,6 +45,7 @@ EndScriptData */
 #include "MapManager.h"
 #include "MovementPackets.h"
 #include "MovementTypedefs.h"
+#include "NPCPackets.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
@@ -126,6 +127,7 @@ public:
             { "wsexpression",       HandleDebugWSExpressionCommand,        rbac::RBAC_PERM_COMMAND_DEBUG,   Console::No },
             { "playercondition",    HandleDebugPlayerConditionCommand,     rbac::RBAC_PERM_COMMAND_DEBUG,   Console::No },
             { "pvp warmode",        HandleDebugWarModeBalanceCommand,      rbac::RBAC_PERM_COMMAND_DEBUG,   Console::Yes },
+            { "stable",             HandleDebugStableCommand,              rbac::RBAC_PERM_COMMAND_DEBUG,   Console::No },
             { "dummy",              HandleDebugDummyCommand,               rbac::RBAC_PERM_COMMAND_DEBUG,   Console::No },
             { "asan memoryleak",    HandleDebugMemoryLeak,                 rbac::RBAC_PERM_COMMAND_DEBUG,   Console::Yes },
             { "asan outofbounds",   HandleDebugOutOfBounds,                rbac::RBAC_PERM_COMMAND_DEBUG,   Console::Yes },
@@ -1785,6 +1787,85 @@ public:
 
         Player* player = handler->GetSession()->GetPlayer();
         selection->SummonPersonalClone(player->GetPosition(), TEMPSUMMON_MANUAL_DESPAWN, 0s, 0, 0, player);
+        return true;
+    }
+
+    // Tries every known way to open the stable window at the selected stable master, one after the other
+    static bool HandleDebugStableCommand(ChatHandler* handler, Optional<uint32> onlyStep, Optional<uint32> npcOptionId)
+    {
+        Player* player = handler->GetPlayer();
+        Creature* stableMaster = player->GetNPCIfCanInteractWith(player->GetTarget(), UNIT_NPC_FLAG_STABLEMASTER, UNIT_NPC_FLAG_2_NONE);
+        if (!stableMaster)
+        {
+            handler->SendSysMessage("Select a stable master next to you first.");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        enum Action : uint8 { None, Field, OpenResult, OptionInteraction };
+        struct Step
+        {
+            char const* Name;
+            Action First;
+            Action Second;                                  // half a second after the first
+        };
+
+        static constexpr std::array<Step, 5> Steps =
+        { {
+            { "stable master field only",                       Field,              None },
+            { "interaction open result only",                   OpenResult,         None },
+            { "field, then interaction open result",            Field,              OpenResult },
+            { "field, then gossip option interaction",          Field,              OptionInteraction },
+            { "interaction open result, then field",            OpenResult,         Field }
+        } };
+
+        auto execute = [player, guid = stableMaster->GetGUID(), npcOptionId = npcOptionId.value_or(31711)](Action action)
+        {
+            switch (action)
+            {
+                case Field:
+                    player->SetStableMaster(guid);
+                    break;
+                case OpenResult:
+                {
+                    WorldPackets::NPC::NPCInteractionOpenResult openResult;
+                    openResult.Npc = guid;
+                    openResult.InteractionType = PlayerInteractionType::StableMaster;
+                    openResult.Success = true;
+                    player->SendDirectMessage(openResult.Write());
+                    break;
+                }
+                case OptionInteraction:
+                {
+                    WorldPackets::NPC::GossipOptionNPCInteraction optionInteraction;
+                    optionInteraction.GossipGUID = guid;
+                    optionInteraction.GossipNpcOptionID = npcOptionId;
+                    player->SendDirectMessage(optionInteraction.Write());
+                    break;
+                }
+                default:
+                    break;
+            }
+        };
+
+        player->SetStableMaster(ObjectGuid::Empty);
+
+        Milliseconds delay = 1s;
+        for (std::size_t i = 0; i < Steps.size(); ++i)
+        {
+            if (onlyStep && *onlyStep != i + 1)
+                continue;
+
+            player->m_Events.AddEventAtOffset([player, execute, i]()
+            {
+                ChatHandler(player->GetSession()).PSendSysMessage("Stable test %u: %s", uint32(i + 1), Steps[i].Name);
+                execute(Steps[i].First);
+            }, delay);
+            player->m_Events.AddEventAtOffset([execute, i]() { execute(Steps[i].Second); }, delay + 500ms);
+            player->m_Events.AddEventAtOffset([player]() { player->SetStableMaster(ObjectGuid::Empty); }, delay + 5s);
+            delay += 7s;
+        }
+
         return true;
     }
 
