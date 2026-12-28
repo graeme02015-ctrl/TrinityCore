@@ -4730,7 +4730,6 @@ void StablePetInfo::WriteCreate(ByteBuffer& data, Player const* receiver, Player
     data << uint8(PetFlags);
     data << uint8(LoyaltyLevel);
     data << uint32(Specialization);
-    data << uint32(LoyaltyPoints);
     data << uint32(Happiness);
     data << uint32(Experience);
     data << uint32(NextLevelExperience);
@@ -4745,7 +4744,7 @@ void StablePetInfo::WriteUpdate(bool ignoreChangesMask, ByteBuffer& data, Player
     if (ignoreChangesMask)
         changesMask.SetAll();
 
-    data.WriteBits(changesMask.GetBlock(0), 14);
+    data.WriteBits(changesMask.GetBlock(0), 13);
 
     data.FlushBits();
     if (changesMask[0])
@@ -4784,17 +4783,13 @@ void StablePetInfo::WriteUpdate(bool ignoreChangesMask, ByteBuffer& data, Player
         }
         if (changesMask[10])
         {
-            data << uint32(LoyaltyPoints);
+            data << uint32(Happiness);
         }
         if (changesMask[11])
         {
-            data << uint32(Happiness);
-        }
-        if (changesMask[12])
-        {
             data << uint32(Experience);
         }
-        if (changesMask[13])
+        if (changesMask[12])
         {
             data << uint32(NextLevelExperience);
         }
@@ -4824,7 +4819,6 @@ void StablePetInfo::ClearChangesMask()
     Base::ClearChangesMask(PetFlags);
     Base::ClearChangesMask(LoyaltyLevel);
     Base::ClearChangesMask(Specialization);
-    Base::ClearChangesMask(LoyaltyPoints);
     Base::ClearChangesMask(Happiness);
     Base::ClearChangesMask(Experience);
     Base::ClearChangesMask(NextLevelExperience);
