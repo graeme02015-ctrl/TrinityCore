@@ -1381,7 +1381,11 @@ private:
 
 struct npc_training_dummy : NullCreatureAI
 {
-    npc_training_dummy(Creature* creature) : NullCreatureAI(creature) { }
+    npc_training_dummy(Creature* creature) : NullCreatureAI(creature)
+    {
+        // The dummy never counts as engaged, so it would regenerate a third of its health every 2 seconds even in combat
+        me->SetRegenerateHealth(false);
+    }
 
     void JustEnteredCombat(Unit* who) override
     {
