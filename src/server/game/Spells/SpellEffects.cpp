@@ -199,7 +199,7 @@ NonDefaultConstructible<SpellEffectHandlerFn> SpellEffectHandlers[TOTAL_SPELL_EF
     &Spell::EffectSummonObject,                             //104 SPELL_EFFECT_SUMMON_OBJECT_SLOT1
     &Spell::EffectNULL,                                     //105 SPELL_EFFECT_SURVEY
     &Spell::EffectChangeRaidMarker,                         //106 SPELL_EFFECT_CHANGE_RAID_MARKER
-    &Spell::EffectNULL,                                     //107 SPELL_EFFECT_SHOW_CORPSE_LOOT
+    &Spell::EffectShowCorpseLoot,                           //107 SPELL_EFFECT_SHOW_CORPSE_LOOT
     &Spell::EffectDispelMechanic,                           //108 SPELL_EFFECT_DISPEL_MECHANIC
     &Spell::EffectResurrectPet,                             //109 SPELL_EFFECT_RESURRECT_PET
     &Spell::EffectDestroyAllTotems,                         //110 SPELL_EFFECT_DESTROY_ALL_TOTEMS
@@ -3953,6 +3953,19 @@ void Spell::EffectSelfResurrect()
     player->SetPower(POWER_FOCUS, 0);
 
     player->SpawnCorpseBones();
+}
+
+void Spell::EffectShowCorpseLoot()
+{
+    if (effectHandleMode != SPELL_EFFECT_HANDLE_HIT_TARGET)
+        return;
+
+    Player* player = Object::ToPlayer(m_caster);
+    Creature* creature = Object::ToCreature(unitTarget);
+    if (!player || !creature || !player->IsAlive() || !player->isAllowedToLoot(creature))
+        return;
+
+    player->SendLoot(*creature->GetLootForPlayer(player));
 }
 
 void Spell::EffectSkinning()

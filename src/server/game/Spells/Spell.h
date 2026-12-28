@@ -360,6 +360,7 @@ class TC_GAME_API Spell
         void EffectForceDeselect();
         void EffectSelfResurrect();
         void EffectSkinning();
+        void EffectShowCorpseLoot();
         void EffectCharge();
         void EffectChargeDest();
         void EffectProspecting();
