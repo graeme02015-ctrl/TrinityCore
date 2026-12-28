@@ -46,6 +46,7 @@ class AELootCreatureCheck
 {
 public:
     static float constexpr LootDistance = 30.0f;
+    static float constexpr MaxOpenedLootDistance = 45.0f; // spells can open loot from further away (Fetch)
 
     AELootCreatureCheck(Player* looter, ObjectGuid mainLootTarget) : _looter(looter), _mainLootTarget(mainLootTarget) { }
 
@@ -115,7 +116,7 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPackets::Loot::LootItem& p
                 continue;
             }
 
-            if (!creature->IsWithinDistInMap(player, AELootCreatureCheck::LootDistance))
+            if (!creature->IsWithinDistInMap(player, AELootCreatureCheck::MaxOpenedLootDistance))
             {
                 player->SendLootError(req.Object, lguid, LOOT_ERROR_TOO_FAR);
                 continue;

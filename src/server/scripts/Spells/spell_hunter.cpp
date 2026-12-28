@@ -25,6 +25,7 @@
 #include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "CellImpl.h"
+#include "CharmInfo.h"
 #include "CombatManager.h"
 #include "Containers.h"
 #include "CreatureAI.h"
@@ -50,12 +51,14 @@
 enum HunterSpells
 {
     SPELL_HUNTER_AIMED_SHOT                         = 19434,
+    SPELL_HUNTER_AIR_SUPERIORITY                    = 470937,
     SPELL_HUNTER_ALPHA_PREDATOR                     = 269737,
     SPELL_HUNTER_ASPECT_CHEETAH_SLOW                = 186258,
     SPELL_HUNTER_ASPECT_OF_THE_FOX                  = 1219162,
     SPELL_HUNTER_ASPECT_OF_THE_HYDRA                = 470945,
     SPELL_HUNTER_ASPECT_OF_THE_TURTLE_PACIFY_AURA   = 205769,
     SPELL_HUNTER_AUTO_SHOT                          = 75,
+    SPELL_HUNTER_AVIAN_SPECIALIZATION               = 466867,
     SPELL_HUNTER_A_MURDER_OF_CROWS_DAMAGE           = 131900,
     SPELL_HUNTER_A_MURDER_OF_CROWS_VISUAL_1         = 131637,
     SPELL_HUNTER_A_MURDER_OF_CROWS_VISUAL_2         = 131951,
@@ -126,6 +129,8 @@ enum HunterSpells
     SPELL_HUNTER_EXPLOSIVE_SHOT                     = 212431,
     SPELL_HUNTER_EXPLOSIVE_SHOT_AREA                = 212680,
     SPELL_HUNTER_FEATHERED_FRENZY                   = 470943,
+    SPELL_HUNTER_FETCH_EAGLE                        = 1232995,
+    SPELL_HUNTER_FETCH_LOOT                         = 125048,
     SPELL_HUNTER_FLARE_DISPEL                       = 132951,
     SPELL_HUNTER_FLARE_VISUAL                       = 214000,
     SPELL_HUNTER_FOCUSED_AIM                        = 378767,
@@ -171,6 +176,7 @@ enum HunterSpells
     SPELL_HUNTER_LUNAR_STORM                        = 1253732,
     SPELL_HUNTER_LUNAR_STORM_DAMAGE                 = 1253733,
     SPELL_HUNTER_MARKSMANSHIP_HUNTER_AURA           = 137016,
+    SPELL_HUNTER_MASTERS_CALL_EAGLE                 = 1224810,
     SPELL_HUNTER_MASTERS_CALL_TRIGGERED             = 62305,
     SPELL_HUNTER_MASTER_HANDLER                     = 424558,
     SPELL_HUNTER_MASTER_MARKSMAN                    = 269576,
@@ -2280,6 +2286,98 @@ class spell_hun_explosive_shot_damage : public SpellScript
     }
 };
 
+// 125050 - Fetch
+class spell_hun_fetch : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_FETCH_LOOT, SPELL_HUNTER_FETCH_EAGLE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->IsPlayer();
+    }
+
+    SpellCastResult CheckFetcher() const
+    {
+        return Hunter::GetCalledPet(GetCaster()) || GetCaster()->HasAura(SPELL_HUNTER_AVIAN_SPECIALIZATION) ? SPELL_CAST_OK : SPELL_FAILED_NO_PET;
+    }
+
+    void FilterTargets(std::list<WorldObject*>& targets) const
+    {
+        Player const* player = GetCaster()->ToPlayer();
+        targets.remove_if([&](WorldObject* target)
+        {
+            Creature const* creature = target->ToCreature();
+            return !creature || !player->isAllowedToLoot(creature);
+        });
+
+        if (targets.size() > 1)
+        {
+            targets.sort(Trinity::ObjectDistanceOrderPred(player));
+            targets.resize(1);
+        }
+    }
+
+    static void ReturnToOwner(Unit* pet, Unit* owner)
+    {
+        CharmInfo* charmInfo = pet->GetCharmInfo();
+        if (!charmInfo || pet->GetVictim())
+            return;
+
+        if (charmInfo->HasCommandState(COMMAND_STAY))
+        {
+            Position stay;
+            charmInfo->GetStayPosition(stay.m_positionX, stay.m_positionY, stay.m_positionZ);
+            pet->GetMotionMaster()->MovePoint(0, stay);
+        }
+        else
+            pet->GetMotionMaster()->MoveFollow(owner, PET_FOLLOW_DIST, pet->GetFollowAngle());
+    }
+
+    // the loot opens when the pet has reached the corpse
+    static void LootOnArrival(Unit* pet, ObjectGuid const& corpseGUID, uint32 checksLeft)
+    {
+        Unit* owner = pet->GetOwner();
+        if (!owner)
+            return;
+
+        Creature* corpse = ObjectAccessor::GetCreature(*pet, corpseGUID);
+        if (corpse && checksLeft && pet->IsAlive() && !pet->GetVictim() && !pet->IsWithinDist(corpse, INTERACTION_DISTANCE))
+        {
+            pet->m_Events.AddEventAtOffset([pet, corpseGUID, checksLeft] { LootOnArrival(pet, corpseGUID, checksLeft - 1); }, 200ms);
+            return;
+        }
+
+        if (corpse)
+            owner->CastSpell(corpse, SPELL_HUNTER_FETCH_LOOT, TRIGGERED_FULL_MASK);
+
+        ReturnToOwner(pet, owner);
+    }
+
+    void HandleScript(SpellEffIndex /*effIndex*/) const
+    {
+        Unit* corpse = GetHitUnit();
+        if (Guardian* pet = Hunter::GetCalledPet(GetCaster()))
+        {
+            if (!pet->GetVictim() && !pet->IsWithinDist(corpse, INTERACTION_DISTANCE))
+                pet->GetMotionMaster()->MovePoint(0, *corpse);
+
+            LootOnArrival(pet, corpse->GetGUID(), 50);
+        }
+        else
+            GetCaster()->CastSpell(corpse, SPELL_HUNTER_FETCH_EAGLE, TRIGGERED_FULL_MASK);
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_hun_fetch::CheckFetcher);
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_hun_fetch::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENTRY);
+        OnEffectHitTarget += SpellEffectFn(spell_hun_fetch::HandleScript, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
+
 // 1543 - Flare
 class spell_hun_flare : public SpellScript
 {
@@ -3084,6 +3182,28 @@ class spell_hun_masters_call : public SpellScript
     }
 };
 
+// 1241871 - Master's Call (Spotting Eagle, granted by 474440 - Cunning)
+class spell_hun_masters_call_eagle : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_MASTERS_CALL_EAGLE });
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/) const
+    {
+        GetCaster()->CastSpell(GetHitUnit(), SPELL_HUNTER_MASTERS_CALL_EAGLE, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_hun_masters_call_eagle::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
 // 34477 - Misdirection
 class spell_hun_misdirection : public AuraScript
 {
@@ -3189,13 +3309,21 @@ class spell_hun_moonlight_chakram : public SpellScript
         for (int32 i = 0; i <= bounces; ++i)
         {
             AddPct(damagePct, bonusPct);
-            hunter->m_Events.AddEventAtOffset([hunter, damagePct, targetGuid = targets[i % targets.size()]]
+            hunter->m_Events.AddEventAtOffset([hunter, damagePct, targets, i]
             {
-                if (Unit* bounceTarget = ObjectAccessor::GetUnit(*hunter, targetGuid))
+                // continue with the next target if one died in the meantime
+                for (std::size_t j = 0; j < targets.size(); ++j)
+                {
+                    Unit* bounceTarget = ObjectAccessor::GetUnit(*hunter, targets[(i + j) % targets.size()]);
+                    if (!bounceTarget || !bounceTarget->IsAlive())
+                        continue;
+
                     hunter->CastSpell(bounceTarget, SPELL_HUNTER_MOONLIGHT_CHAKRAM_DAMAGE, CastSpellExtraArgsInit{
                         .TriggerFlags = TRIGGERED_FULL_MASK,
                         .CustomArg = HunterShotModifiers{ .DamagePct = damagePct }
                     });
+                    break;
+                }
             }, interval * i + 1ms);
         }
 
@@ -4583,6 +4711,31 @@ struct areatrigger_hun_tar_trap_activate : AreaTriggerAI
     }
 };
 
+// 474456 - Tenacious
+class spell_hun_tenacious : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_AIR_SUPERIORITY });
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        GetTarget()->CastSpell(GetTarget(), SPELL_HUNTER_AIR_SUPERIORITY, TRIGGERED_FULL_MASK);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        GetTarget()->RemoveAurasDueToSpell(SPELL_HUNTER_AIR_SUPERIORITY);
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_hun_tenacious::HandleApply, EFFECT_0, SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_hun_tenacious::HandleRemove, EFFECT_0, SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 // 471366 - Tensile Bowstring (attached to 288613 - Trueshot)
 class spell_hun_tensile_bowstring : public AuraScript
 {
@@ -5367,6 +5520,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_exhilaration);
     RegisterSpellScript(spell_hun_explosive_shot);
     RegisterSpellScript(spell_hun_explosive_shot_damage);
+    RegisterSpellScript(spell_hun_fetch);
     RegisterSpellScript(spell_hun_flare);
     RegisterAreaTriggerAI(at_hun_flare);
     RegisterSpellScript(spell_hun_go_for_the_throat);
@@ -5391,6 +5545,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_manhunter);
     RegisterSpellScript(spell_hun_master_marksman);
     RegisterSpellScript(spell_hun_masters_call);
+    RegisterSpellScript(spell_hun_masters_call_eagle);
     RegisterSpellScript(spell_hun_misdirection);
     RegisterSpellScript(spell_hun_misdirection_proc);
     RegisterSpellScript(spell_hun_moonlight_chakram);
@@ -5434,6 +5589,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_tame_beast);
     RegisterAreaTriggerAI(areatrigger_hun_tar_trap);
     RegisterAreaTriggerAI(areatrigger_hun_tar_trap_activate);
+    RegisterSpellScript(spell_hun_tenacious);
     RegisterSpellScript(spell_hun_tensile_bowstring);
     RegisterSpellScript(spell_hun_tip_of_the_spear_consumption);
     RegisterSpellScript(spell_hun_trailblazer);
