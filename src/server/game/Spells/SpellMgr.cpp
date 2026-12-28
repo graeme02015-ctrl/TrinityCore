@@ -5670,6 +5670,12 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
     });
 
+    // Concussive Slam
+    ApplySpellFix({ 1300660 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
     // Whirlwind (Arms)
     ApplySpellFix({ 199658, 199850, 411547 }, [](SpellInfo* spellInfo)
     {
