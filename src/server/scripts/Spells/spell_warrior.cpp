@@ -44,6 +44,7 @@
 enum WarriorSpells
 {
     SPELL_WARRIOR_ALWAYS_ANGRY                            = 280270,
+    SPELL_WARRIOR_ARMS_12_1_CLASS_SET_2PC                 = 1296643,
     SPELL_WARRIOR_ARTERIAL_BLEED                          = 440995,
     SPELL_WARRIOR_AVATAR                                  = 107574,
     SPELL_WARRIOR_AVATAR_OF_THE_STORM                     = 437134,
@@ -63,6 +64,7 @@ enum WarriorSpells
     SPELL_WARRIOR_BLOODTHIRST                             = 23881,
     SPELL_WARRIOR_BLOODTHIRST_HEAL                        = 117313,
     SPELL_WARRIOR_BLOOD_AND_THUNDER                       = 384277,
+    SPELL_WARRIOR_BLOODY_REBUKE                           = 1300690,
     SPELL_WARRIOR_BONESHAKER                              = 429639,
     SPELL_WARRIOR_BONESHAKER_SLOW                         = 458480,
     SPELL_WARRIOR_BOUNDING_STRIDE                         = 202164,
@@ -93,6 +95,7 @@ enum WarriorSpells
     SPELL_WARRIOR_COLOSSAL_MIGHT_BUFF                     = 440989,
     SPELL_WARRIOR_COLOSSUS_SMASH                          = 167105,
     SPELL_WARRIOR_COLOSSUS_SMASH_AURA                     = 208086,
+    SPELL_WARRIOR_CONCUSSIVE_SLAM                         = 1300660,
     SPELL_WARRIOR_CRASHING_THUNDER                        = 436707,
     SPELL_WARRIOR_CRITICAL_THINKING_ENERGIZE              = 392776,
     SPELL_WARRIOR_CRUSHING_COMBO_BUFF                     = 1261189,
@@ -129,6 +132,8 @@ enum WarriorSpells
     SPELL_WARRIOR_FRESH_MEAT_TALENT                       = 215568,
     SPELL_WARRIOR_FROTHING_BERSERKER_ENERGIZE             = 392793,
     SPELL_WARRIOR_FUELED_BY_VIOLENCE_HEAL                 = 383104,
+    SPELL_WARRIOR_FURY_12_1_CLASS_SET_2PC                 = 1296645,
+    SPELL_WARRIOR_FURY_12_1_CLASS_SET_4PC                 = 1296646,
     SPELL_WARRIOR_GLYPH_OF_THE_BLAZING_TRAIL              = 123779,
     SPELL_WARRIOR_GROUND_CURRENT                          = 436148,
     SPELL_WARRIOR_GROUND_CURRENT_DAMAGE                   = 460670,
@@ -187,6 +192,8 @@ enum WarriorSpells
     SPELL_WARRIOR_PHALANX_TALENT_3                        = 1269313,
     SPELL_WARRIOR_PHALANX_WAVE                            = 1270116,
     SPELL_WARRIOR_POWERFUL_ENRAGE                         = 440277,
+    SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_2PC           = 1296647,
+    SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_4PC           = 1296648,
     SPELL_WARRIOR_RALLYING_CRY                            = 97463,
     SPELL_WARRIOR_RAMPAGE_FIRST_HIT                       = 184707,
     SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT = 1269309,
@@ -207,6 +214,7 @@ enum WarriorSpells
     SPELL_WARRIOR_REND                                    = 772,
     SPELL_WARRIOR_REND_AURA                               = 388539,
     SPELL_WARRIOR_REVENGE                                 = 6572,
+    SPELL_WARRIOR_REVENGE_FREE                            = 5302,
     SPELL_WARRIOR_RUMBLING_EARTH                          = 275339,
     SPELL_WARRIOR_SECOND_WIND_LOW_HEALTH                  = 458245,
     SPELL_WARRIOR_SECOND_WIND_OUT_OF_DANGER               = 202147,
@@ -254,6 +262,7 @@ enum WarriorSpells
     SPELL_WARRIOR_TRAUMA_EFFECT                           = 215537,
     SPELL_WARRIOR_UNHINGED                                = 386628,
     SPELL_WARRIOR_UNRELENTING_ONSLAUGHT                   = 444780,
+    SPELL_WARRIOR_VENGEFUL_SHIELD                         = 1300681,
     SPELL_WARRIOR_VICIOUS_AGILITY                         = 444777,
     SPELL_WARRIOR_VICIOUS_CONTEMPT                        = 383885,
     SPELL_WARRIOR_VICTORIOUS                              = 32216,
@@ -265,6 +274,7 @@ enum WarriorSpells
     SPELL_WARRIOR_WARRIORS_WRATH                          = 21887,
     SPELL_WARRIOR_WHIRLWIND_CLEAVE_AURA                   = 85739,
     SPELL_WARRIOR_WHIRLWIND_ENERGIZE                      = 280715,
+    SPELL_WARRIOR_WINDING_UP                              = 1300670,
     SPELL_WARRIOR_WRATH_AND_FURY                          = 392936,
     SPELL_WARRIOR_WRECKED                                 = 447513,
 };
@@ -492,6 +502,50 @@ class spell_warr_armored_to_the_teeth : public AuraScript
     {
         DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_armored_to_the_teeth::CalculateStrength, EFFECT_0, SPELL_AURA_MOD_STAT);
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_armored_to_the_teeth::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+// 1296643 - Warrior Arms 12.1 Class Set 2pc (attached to 1464 - Slam, 1269383 - Heroic Strike)
+class spell_warr_arms_12_1_class_set_2pc : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_ARMS_12_1_CLASS_SET_2PC, SPELL_WARRIOR_CONCUSSIVE_SLAM });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_ARMS_12_1_CLASS_SET_2PC);
+    }
+
+    void HandleHit(SpellEffIndex /*effIndex*/) const
+    {
+        if (GetHitUnit() == GetExplTargetUnit())
+            CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_CONCUSSIVE_SLAM, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_arms_12_1_class_set_2pc::HandleHit, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 1296644 - Warrior Arms 12.1 Class Set 4pc (attached to 1464 - Slam, 1269383 - Heroic Strike)
+class spell_warr_arms_12_1_class_set_4pc : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_WINDING_UP });
+    }
+
+    void ConsumeWindingUp() const
+    {
+        GetCaster()->RemoveAurasDueToSpell(SPELL_WARRIOR_WINDING_UP);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_arms_12_1_class_set_4pc::ConsumeWindingUp);
     }
 };
 
@@ -1441,6 +1495,20 @@ class spell_warr_colossus_smash : public SpellScript
 
 private:
     bool _bonusHaste = false;
+};
+
+// 1300660 - Concussive Slam
+class spell_warr_concussive_slam : public SpellScript
+{
+    void ExcludeMainTarget(std::list<WorldObject*>& targets) const
+    {
+        targets.remove(GetExplTargetWorldObject());
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_warr_concussive_slam::ExcludeMainTarget, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
+    }
 };
 
 // 436707 - Crashing Thunder (attached to 6343 - Thunder Clap, 435222 - Thunder Blast)
@@ -3602,6 +3670,88 @@ class spell_warr_mortal_strike : public SpellScript
     }
 };
 
+// 1296647 - Warrior Protection 12.1 Class Set 2pc
+// 1296648 - Warrior Protection 12.1 Class Set 4pc
+// (attached to 6572 - Revenge)
+class spell_warr_protection_12_1_class_set_revenge : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_REVENGE_FREE, SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_2PC, SPELL_WARRIOR_VENGEFUL_SHIELD,
+            SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_4PC, SPELL_WARRIOR_BLOODY_REBUKE });
+    }
+
+    void CheckFreeRevenge()
+    {
+        if (Aura* freeRevenge = GetCaster()->GetAura(SPELL_WARRIOR_REVENGE_FREE))
+            _isFree = GetSpell()->m_appliedMods.contains(freeRevenge);
+    }
+
+    void HandleBleed(SpellEffIndex /*effIndex*/) const
+    {
+        if (_isFree && GetCaster()->HasAura(SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_4PC))
+            CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_BLOODY_REBUKE, GetSpell());
+    }
+
+    void HandleVengefulShield() const
+    {
+        if (_isFree && GetCaster()->HasAura(SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_2PC))
+            CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_VENGEFUL_SHIELD, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnCast += SpellCastFn(spell_warr_protection_12_1_class_set_revenge::CheckFreeRevenge);
+        OnEffectHitTarget += SpellEffectFn(spell_warr_protection_12_1_class_set_revenge::HandleBleed, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+        AfterCast += SpellCastFn(spell_warr_protection_12_1_class_set_revenge::HandleVengefulShield);
+    }
+
+    bool _isFree = false;
+};
+
+// 1296648 - Warrior Protection 12.1 Class Set 4pc (attached to 156287 - Ravager)
+class spell_warr_protection_12_1_class_set_ravager : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_4PC, SPELL_WARRIOR_BLOODY_REBUKE });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_WARRIOR_PROTECTION_12_1_CLASS_SET_4PC);
+    }
+
+    void HandleBleed(SpellEffIndex /*effIndex*/) const
+    {
+        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_BLOODY_REBUKE, GetSpell());
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(spell_warr_protection_12_1_class_set_ravager::HandleBleed, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 1300681 - Vengeful Shield (attached to 23922 - Shield Slam)
+class spell_warr_protection_12_1_class_set_shield_slam : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_VENGEFUL_SHIELD });
+    }
+
+    void ConsumeVengefulShield() const
+    {
+        GetCaster()->RemoveAurasDueToSpell(SPELL_WARRIOR_VENGEFUL_SHIELD);
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_protection_12_1_class_set_shield_slam::ConsumeVengefulShield);
+    }
+};
+
 // 383873 - Hack and Slash, 456120 - Opportunist (attached to 85288 - Raging Blow, 335097 - Crushing Blow)
 class spell_warr_raging_blow_consume_buffs : public SpellScript
 {
@@ -3884,20 +4034,61 @@ class spell_warr_recklessness : public SpellScript
                 .AddSpellMod(SPELLVALUE_AURA_STACK, berserkStacks->GetAmountAsInt()));
     }
 
+    void ResetClassSetBonuses() const;
+
     void Register() override
     {
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_10, TARGET_UNIT_CASTER);
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_11, TARGET_UNIT_CASTER);
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_recklessness::HandleRecklessAbandon, EFFECT_12, TARGET_UNIT_CASTER);
         AfterCast += SpellCastFn(spell_warr_recklessness::HandleBerserk);
+        AfterCast += SpellCastFn(spell_warr_recklessness::ResetClassSetBonuses);
     }
 };
 
 class spell_warr_recklessness_aura : public AuraScript
 {
+public:
+    // 1296645 - Warrior Fury 12.1 Class Set 2pc
+    void ExtendDuration(Milliseconds extension, uint8 maxExtensions)
+    {
+        if (_extensions >= maxExtensions)
+            return;
+
+        ++_extensions;
+        SetDuration(GetDuration() + extension.count());
+        if (GetDuration() > GetMaxDuration())
+            SetMaxDuration(GetDuration());
+    }
+
+    // 1296646 - Warrior Fury 12.1 Class Set 4pc
+    void IncreaseCritChance(uint8 maxIncreases)
+    {
+        if (_critChanceIncreases >= maxIncreases)
+            return;
+
+        ++_critChanceIncreases;
+        GetEffect(EFFECT_3)->RecalculateAmount();
+    }
+
+    void ResetClassSetBonuses()
+    {
+        _extensions = 0;
+        if (std::exchange(_critChanceIncreases, 0))
+            GetEffect(EFFECT_3)->RecalculateAmount();
+    }
+
+private:
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellEffect({ { SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT, EFFECT_1 } });
+        return ValidateSpellEffect({ { SPELL_WARRIOR_RAMPAGING_BERSERKER_RECKLESSNESS_TALENT, EFFECT_1 }, { SPELL_WARRIOR_FURY_12_1_CLASS_SET_4PC, EFFECT_1 } });
+    }
+
+    void CalculateCritChance(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& canBeRecalculated) const
+    {
+        canBeRecalculated = true;
+        if (AuraEffect const* critChanceIncrease = GetUnitOwner()->GetAuraEffect(SPELL_WARRIOR_FURY_12_1_CLASS_SET_4PC, EFFECT_1))
+            amount += critChanceIncrease->GetAmount() * _critChanceIncreases;
     }
 
     template <SpellEffIndex TalentEffect>
@@ -3912,6 +4103,75 @@ class spell_warr_recklessness_aura : public AuraScript
     {
         DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_recklessness_aura::CalculateRampageBonus<EFFECT_0>, EFFECT_13, SPELL_AURA_ADD_FLAT_MODIFIER);
         DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_recklessness_aura::CalculateRampageBonus<EFFECT_1>, EFFECT_14, SPELL_AURA_ADD_PCT_MODIFIER);
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_warr_recklessness_aura::CalculateCritChance, EFFECT_3, SPELL_AURA_ADD_FLAT_MODIFIER);
+    }
+
+    uint8 _extensions = 0;
+    uint8 _critChanceIncreases = 0;
+};
+
+void spell_warr_recklessness::ResetClassSetBonuses() const
+{
+    // effects that trigger Recklessness only extend it
+    if (GetSpell()->IsTriggered())
+        return;
+
+    if (Aura* recklessness = GetCaster()->GetAura(SPELL_WARRIOR_RECKLESSNESS))
+        if (spell_warr_recklessness_aura* script = recklessness->GetScript<spell_warr_recklessness_aura>())
+            script->ResetClassSetBonuses();
+}
+
+// 1296645 - Warrior Fury 12.1 Class Set 2pc (attached to 85288 - Raging Blow, 335097 - Crushing Blow)
+class spell_warr_fury_12_1_class_set_2pc : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RECKLESSNESS })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_FURY_12_1_CLASS_SET_2PC, EFFECT_2 } });
+    }
+
+    void ExtendRecklessness() const
+    {
+        Unit* caster = GetCaster();
+        Aura const* classSet = caster->GetAura(SPELL_WARRIOR_FURY_12_1_CLASS_SET_2PC);
+        if (!classSet)
+            return;
+
+        if (Aura* recklessness = caster->GetAura(SPELL_WARRIOR_RECKLESSNESS))
+            if (spell_warr_recklessness_aura* script = recklessness->GetScript<spell_warr_recklessness_aura>())
+                script->ExtendDuration(Milliseconds(classSet->GetEffect(EFFECT_1)->GetAmountAsInt()), classSet->GetEffect(EFFECT_2)->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_fury_12_1_class_set_2pc::ExtendRecklessness);
+    }
+};
+
+// 1296646 - Warrior Fury 12.1 Class Set 4pc (attached to 23881 - Bloodthirst, 335096 - Bloodbath)
+class spell_warr_fury_12_1_class_set_4pc : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RECKLESSNESS })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_FURY_12_1_CLASS_SET_4PC, EFFECT_2 } });
+    }
+
+    void IncreaseRecklessnessCritChance() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* maxIncreases = caster->GetAuraEffect(SPELL_WARRIOR_FURY_12_1_CLASS_SET_4PC, EFFECT_2);
+        if (!maxIncreases)
+            return;
+
+        if (Aura* recklessness = caster->GetAura(SPELL_WARRIOR_RECKLESSNESS))
+            if (spell_warr_recklessness_aura* script = recklessness->GetScript<spell_warr_recklessness_aura>())
+                script->IncreaseCritChance(maxIncreases->GetAmountAsInt());
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_warr_fury_12_1_class_set_4pc::IncreaseRecklessnessCritChance);
     }
 };
 
@@ -5277,6 +5537,8 @@ void AddSC_warrior_spell_scripts()
     RegisterAreaTriggerAI(at_warr_champions_spear);
     RegisterSpellScript(spell_warr_anger_management_proc);
     RegisterSpellScript(spell_warr_armored_to_the_teeth);
+    RegisterSpellScript(spell_warr_arms_12_1_class_set_2pc);
+    RegisterSpellScript(spell_warr_arms_12_1_class_set_4pc);
     RegisterSpellScript(spell_warr_ashen_juggernaut);
     RegisterSpellScript(spell_warr_avatar);
     RegisterSpellScript(spell_warr_avatar_of_the_storm);
@@ -5309,6 +5571,7 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_colossal_might);
     RegisterSpellScript(spell_warr_colossal_might_buff);
     RegisterSpellScript(spell_warr_colossus_smash);
+    RegisterSpellScript(spell_warr_concussive_slam);
     RegisterSpellScript(spell_warr_crashing_thunder);
     RegisterSpellScript(spell_warr_crashing_thunder_talent);
     RegisterSpellScript(spell_warr_critical_thinking);
@@ -5339,6 +5602,8 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_frenzied_enrage);
     RegisterSpellScript(spell_warr_frothing_berserker);
     RegisterSpellScript(spell_warr_fueled_by_violence);
+    RegisterSpellScript(spell_warr_fury_12_1_class_set_2pc);
+    RegisterSpellScript(spell_warr_fury_12_1_class_set_4pc);
     RegisterSpellScript(spell_warr_ground_current);
     RegisterSpellScript(spell_warr_hack_and_slash);
     RegisterSpellScript(spell_warr_heavy_handed);
@@ -5380,6 +5645,9 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_phalanx);
     RegisterSpellScript(spell_warr_phalanx_wave);
     RegisterSpellScript(spell_warr_powerful_enrage);
+    RegisterSpellScript(spell_warr_protection_12_1_class_set_ravager);
+    RegisterSpellScript(spell_warr_protection_12_1_class_set_revenge);
+    RegisterSpellScript(spell_warr_protection_12_1_class_set_shield_slam);
     RegisterSpellScript(spell_warr_raging_blow_consume_buffs);
     RegisterSpellScript(spell_warr_raging_blow_cooldown_reset);
     RegisterSpellScript(spell_warr_rallying_cry);

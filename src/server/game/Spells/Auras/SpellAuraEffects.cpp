@@ -848,17 +848,13 @@ SpellEffectValue AuraEffect::CalculateAmount(Unit* caster)
         Unit::AuraEffectList const& periodicAuras = unitOwner->GetAuraEffectsByType(GetAuraType());
         if (uint32 totalTicks = GetTotalTicks())
         {
+            // Remaining damage must roll over without percentage bonuses
+            // They are applied again on every tick and would multiply the damage with each refresh
+            SpellEffectValue flatDoneBonus = CalculateFlatDoneBonus(caster);
             amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
             {
                 if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
-                {
-                    // Residual damage (part of another hit) must roll over without damage done bonuses
-                    // They are applied again on every tick and would multiply the damage with each refresh
-                    SpellEffectValue previousAmount = GetSpellInfo()->HasAttribute(SPELL_ATTR6_IGNORE_CASTER_DAMAGE_MODIFIERS)
-                        ? aurEff->GetAmount()
-                        : aurEff->GetEstimatedAmount().value_or(aurEff->GetAmount());
-                    val += previousAmount * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
-                }
+                    val += (aurEff->GetAmount() + flatDoneBonus) * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
                 return val;
             });
         }
@@ -923,6 +919,19 @@ Optional<SpellEffectValue> AuraEffect::CalculateEstimatedAmount(Unit const* cast
         return {};
 
     return CalculateEstimatedAmount(caster, GetBase()->GetUnitOwner(), GetSpellInfo(), GetSpellEffectInfo(), amount, GetBase()->GetStackAmount(), this);
+}
+
+SpellEffectValue AuraEffect::CalculateFlatDoneBonus(Unit const* caster) const
+{
+    // Percentage bonuses apply to the sum of aura amount and flat bonus, they are found by comparing the results of two different amounts
+    constexpr SpellEffectValue referenceAmount = 1000000.0;
+
+    Optional<SpellEffectValue> bonus = CalculateEstimatedAmount(caster, 0.0);
+    Optional<SpellEffectValue> reference = CalculateEstimatedAmount(caster, referenceAmount);
+    if (!bonus || !reference || *reference <= *bonus)
+        return 0.0;
+
+    return *bonus * referenceAmount / (*reference - *bonus);
 }
 
 SpellEffectValue AuraEffect::CalculateEstimatedfTotalPeriodicAmount(Unit const* caster, Unit* target, SpellInfo const* spellInfo, SpellEffectInfo const& spellEffectInfo,
