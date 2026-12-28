@@ -263,6 +263,7 @@ enum ProcAttributes : uint32
 
     PROC_ATTR_REDUCE_PROC_60            = 0x0000080, // aura should have a reduced chance to proc if level of proc Actor > 60
     PROC_ATTR_CANT_PROC_FROM_ITEM_CAST  = 0x0000100, // do not allow aura proc if proc is caused by a spell casted by item
+    PROC_ATTR_PET_CAN_PROC              = 0x0000200, // aura on a player can also proc from events caused by their pets, guardians and other summons
 };
 
 DEFINE_ENUM_FLAG(ProcAttributes);
@@ -273,7 +274,8 @@ DEFINE_ENUM_FLAG(ProcAttributes);
                                PROC_ATTR_REQ_SPELLMOD           | \
                                PROC_ATTR_USE_STACKS_FOR_CHARGES | \
                                PROC_ATTR_REDUCE_PROC_60         | \
-                               PROC_ATTR_CANT_PROC_FROM_ITEM_CAST)
+                               PROC_ATTR_CANT_PROC_FROM_ITEM_CAST | \
+                               PROC_ATTR_PET_CAN_PROC)
 
 struct SpellProcEntry
 {

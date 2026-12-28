@@ -280,7 +280,7 @@ NonDefaultConstructible<SpellEffectHandlerFn> SpellEffectHandlers[TOTAL_SPELL_EF
     &Spell::EffectNULL,                                     //185 SPELL_EFFECT_185
     &Spell::EffectNULL,                                     //186 SPELL_EFFECT_186
     &Spell::EffectNULL,                                     //187 SPELL_EFFECT_RANDOMIZE_ARCHAEOLOGY_DIGSITES
-    &Spell::EffectNULL,                                     //188 SPELL_EFFECT_SUMMON_STABLED_PET_AS_GUARDIAN
+    &Spell::EffectSummonStabledPetAsGuardian,               //188 SPELL_EFFECT_SUMMON_STABLED_PET_AS_GUARDIAN
     &Spell::EffectNULL,                                     //189 SPELL_EFFECT_LOOT
     &Spell::EffectNULL,                                     //190 SPELL_EFFECT_CHANGE_PARTY_MEMBERS
     &Spell::EffectNULL,                                     //191 SPELL_EFFECT_TELEPORT_TO_DIGSITE
@@ -352,7 +352,7 @@ NonDefaultConstructible<SpellEffectHandlerFn> SpellEffectHandlers[TOTAL_SPELL_EF
     &Spell::EffectUnused,                                   //257 SPELL_EFFECT_257
     &Spell::EffectNULL,                                     //258 SPELL_EFFECT_MODIFY_KEYSTONE
     &Spell::EffectRespecAzeriteEmpoweredItem,               //259 SPELL_EFFECT_RESPEC_AZERITE_EMPOWERED_ITEM
-    &Spell::EffectNULL,                                     //260 SPELL_EFFECT_SUMMON_STABLED_PET
+    &Spell::EffectSummonStabledPet,                         //260 SPELL_EFFECT_SUMMON_STABLED_PET
     &Spell::EffectNULL,                                     //261 SPELL_EFFECT_SCRAP_ITEM
     &Spell::EffectUnused,                                   //262 SPELL_EFFECT_262
     &Spell::EffectNULL,                                     //263 SPELL_EFFECT_REPAIR_ITEM
@@ -2805,6 +2805,35 @@ void Spell::EffectSummonPet()
     }
 
     ExecuteLogEffectSummonObject(effectInfo->Effect, pet);
+}
+
+void Spell::EffectSummonStabledPet()
+{
+    if (effectHandleMode != SPELL_EFFECT_HANDLE_HIT)
+        return;
+
+    Player* owner = Object::ToPlayer(GetUnitCasterForEffectHandlers());
+    if (!owner)
+        return;
+
+    if (Guardian* companion = owner->SummonStabledPet(m_spellInfo->Id, 0ms))
+    {
+        companion->SetAnimalCompanion();
+        ExecuteLogEffectSummonObject(effectInfo->Effect, companion);
+    }
+}
+
+void Spell::EffectSummonStabledPetAsGuardian()
+{
+    if (effectHandleMode != SPELL_EFFECT_HANDLE_HIT)
+        return;
+
+    Player* owner = Object::ToPlayer(GetUnitCasterForEffectHandlers());
+    if (!owner)
+        return;
+
+    if (Guardian* guardian = owner->SummonStabledPet(m_spellInfo->Id, Milliseconds(m_spellInfo->CalcDuration(m_originalCaster))))
+        ExecuteLogEffectSummonObject(effectInfo->Effect, guardian);
 }
 
 void Spell::EffectLearnPetSpell()

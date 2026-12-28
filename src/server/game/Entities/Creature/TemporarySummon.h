@@ -19,6 +19,7 @@
 #define TRINITYCORE_TEMPSUMMON_H
 
 #include "Creature.h"
+#include "PetDefines.h"
 
 enum PetEntry
 {
@@ -133,6 +134,7 @@ class TC_GAME_API Guardian : public Minion
         void InitStats(WorldObject* summoner, Milliseconds duration) override;
         bool InitStatsForLevel(uint8 level);
         void InitSummon(WorldObject* summoner) override;
+        void Update(uint32 diff) override;
 
         bool UpdateStats(Stats stat) override;
         bool UpdateAllStats() override;
@@ -146,10 +148,30 @@ class TC_GAME_API Guardian : public Minion
         int32 GetBonusDamage() const { return m_bonusSpellDamage; }
         float GetBonusStatFromOwner(Stats stat) const { return m_statFromOwner[stat]; }
         void SetBonusDamage(int32 damage);
+
+        // Pets whose combat stats come from their owner: attack power is a share of the owner's, critical strike, haste and versatility are the owner's
+        bool HasOwnerCombatStats() const { return m_ownerAttackPowerCoefficient > 0.0f; }
+        WeaponAttackType GetOwnerCombatStatsAttackType() const;
+
+        // A stabled hunter pet that fights next to the pet that was called (Animal Companion, Nature's Ally)
+        void InitStabledPet(PetStable::PetInfo const& petInfo);
+        bool IsAnimalCompanion() const { return m_isAnimalCompanion; }
+        void SetAnimalCompanion() { m_isAnimalCompanion = true; }
+
         std::string GetDebugInfo() const override;
     protected:
+        void InitOwnerCombatStats();
+        void UpdateOwnerCombatStats();
+
         int32   m_bonusSpellDamage;
         float   m_statFromOwner[MAX_STATS];
+        float   m_ownerAttackPowerCoefficient;
+        float   m_autoAttackDamageMultiplier;
+        bool    m_inheritsOwnerHaste = true;
+        float   m_ownerAttackPower;
+        float   m_ownerAttackSpeedPct;                      // haste bonus currently applied from the owner
+        float   m_ownerCastSpeedPct;
+        bool    m_isAnimalCompanion;
 };
 
 class TC_GAME_API Puppet : public Minion

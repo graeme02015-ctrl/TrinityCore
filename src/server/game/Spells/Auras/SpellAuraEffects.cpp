@@ -565,7 +565,7 @@ NonDefaultConstructible<pAuraEffectHandler> AuraEffectHandler[TOTAL_AURAS]=
     &AuraEffect::HandleNULL,                                      //490 SPELL_AURA_490
     &AuraEffect::HandleNoImmediateEffect,                         //491 SPELL_AURA_MOD_HONOR_GAIN_PCT implemented in Player::RewardHonor
     &AuraEffect::HandleNULL,                                      //492 SPELL_AURA_492
-    &AuraEffect::HandleNULL,                                      //493 SPELL_AURA_493
+    &AuraEffect::HandleNoImmediateEffect,                         //493 SPELL_AURA_SUMMON_ANIMAL_COMPANION implemented in Pet::Update
     &AuraEffect::HandleNULL,                                      //494 SPELL_AURA_SET_POWER_POINT_CHARGE
     &AuraEffect::HandleTriggerSpellOnExpire,                      //495 SPELL_AURA_TRIGGER_SPELL_ON_EXPIRE
     &AuraEffect::HandleNULL,                                      //496 SPELL_AURA_ALLOW_CHANGING_EQUIPMENT_IN_TORGHAST
@@ -852,20 +852,36 @@ SpellEffectValue AuraEffect::CalculateAmount(Unit* caster)
             // They are applied again on every tick and would multiply the damage with each refresh
             SpellEffectValue flatDoneBonus = CalculateFlatDoneBonus(caster);
 
-            // The part of the duration that is too short for another tick must not be lost
-            double exactTicks = double(GetBase()->GetMaxDuration()) / _period;
-            if (GetSpellInfo()->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
-                exactTicks += 1.0;
-
-            if (exactTicks > totalTicks)
-                amount += (amount + flatDoneBonus) * (exactTicks / totalTicks - 1.0);
-
-            amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
+            if (GetBase()->GetEffect(GetEffIndex()) == this)
             {
-                if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
-                    val += (aurEff->GetAmount() + flatDoneBonus) * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
-                return val;
-            });
+                // Refreshing does not interrupt the periodic timer, full duration begins after the tick that was already in progress
+                // Remaining damage of the previous application is spread evenly over all ticks
+                // (extra initial tick of the new application benefits from accumulated damage but does not consume any)
+                int32 newPeriod = GetSpellEffectInfo().ApplyAuraPeriod;
+                ApplyPeriodModifiers(caster, newPeriod);
+                if (newPeriod)
+                {
+                    double newTicks = double(GetBase()->GetMaxDuration()) / newPeriod;
+                    amount = ((amount + flatDoneBonus) * newTicks + (GetAmount() + flatDoneBonus) * GetRemainingTicks()) / (std::floor(newTicks) + 1.0) - flatDoneBonus;
+                }
+            }
+            else
+            {
+                // The part of the duration that is too short for another tick must not be lost
+                double exactTicks = double(GetBase()->GetMaxDuration()) / _period;
+                if (GetSpellInfo()->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+                    exactTicks += 1.0;
+
+                if (exactTicks > totalTicks)
+                    amount += (amount + flatDoneBonus) * (exactTicks / totalTicks - 1.0);
+
+                amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
+                {
+                    if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
+                        val += (aurEff->GetAmount() + flatDoneBonus) * static_cast<float>(aurEff->GetRemainingTicks()) / static_cast<float>(totalTicks);
+                    return val;
+                });
+            }
         }
     }
 
@@ -988,6 +1004,18 @@ uint32 AuraEffect::GetTotalTicks() const
     return totalTicks;
 }
 
+uint32 AuraEffect::GetRemainingTicks() const
+{
+    // Refreshing rolling periodics does not interrupt their timer, tick count must be determined from remaining duration
+    if (_period && !GetBase()->IsPermanent() && m_spellInfo->HasAttribute(SPELL_ATTR10_ROLLING_PERIODIC))
+    {
+        int32 timeAfterNextTick = GetBase()->GetDuration() - GetTimeToNextTick();
+        return timeAfterNextTick >= 0 ? 1 + timeAfterNextTick / _period : 0;
+    }
+
+    return GetTotalTicks() - _ticksDone;
+}
+
 void AuraEffect::ResetPeriodic(bool resetPeriodicTimer /*= false*/)
 {
     _ticksDone = 0;
@@ -998,6 +1026,24 @@ void AuraEffect::ResetPeriodic(bool resetPeriodicTimer /*= false*/)
         if (m_spellInfo->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
             _periodicTimer = _period;
     }
+}
+
+void AuraEffect::ApplyPeriodModifiers(Unit* caster, int32& period) const
+{
+    if (!caster)
+        return;
+
+    // Apply periodic time mod
+    if (Player* modOwner = caster->GetSpellModOwner())
+        modOwner->ApplySpellMod(GetSpellInfo(), SpellModOp::Period, period);
+
+    // Haste modifies periodic time of channeled spells
+    if (m_spellInfo->IsChanneled())
+        caster->ModSpellDurationTime(m_spellInfo, period);
+    else if (m_spellInfo->HasAttribute(SPELL_ATTR5_SPELL_HASTE_AFFECTS_PERIODIC))
+        period = int32(period * caster->m_unitData->ModCastingSpeed);
+    else if (m_spellInfo->HasAttribute(SPELL_ATTR8_MELEE_HASTE_AFFECTS_PERIODIC))
+        period = int32(period * caster->m_unitData->ModHaste);
 }
 
 void AuraEffect::CalculatePeriodic(Unit* caster, bool resetPeriodicTimer /*= true*/, bool load /*= false*/)
@@ -1032,25 +1078,9 @@ void AuraEffect::CalculatePeriodic(Unit* caster, bool resetPeriodicTimer /*= tru
     if (!m_isPeriodic)
         return;
 
-    Player* modOwner = caster ? caster->GetSpellModOwner() : nullptr;
     // Apply casting time mods
     if (_period)
-    {
-        // Apply periodic time mod
-        if (modOwner)
-            modOwner->ApplySpellMod(GetSpellInfo(), SpellModOp::Period, _period);
-
-        if (caster)
-        {
-            // Haste modifies periodic time of channeled spells
-            if (m_spellInfo->IsChanneled())
-                caster->ModSpellDurationTime(m_spellInfo, _period);
-            else if (m_spellInfo->HasAttribute(SPELL_ATTR5_SPELL_HASTE_AFFECTS_PERIODIC))
-                _period = int32(_period * caster->m_unitData->ModCastingSpeed);
-            else if (m_spellInfo->HasAttribute(SPELL_ATTR8_MELEE_HASTE_AFFECTS_PERIODIC))
-                _period = int32(_period * caster->m_unitData->ModHaste);
-        }
-    }
+        ApplyPeriodModifiers(caster, _period);
     else // prevent infinite loop on Update
         m_isPeriodic = false;
 
@@ -1301,7 +1331,8 @@ void AuraEffect::Update(uint32 diff, Unit* caster)
     {
         _periodicTimer -= _period;
 
-        if (!GetBase()->IsPermanent() && (_ticksDone + 1) > totalTicks)
+        // Tick that was in progress on refresh is not included in total ticks of rolling periodics, they are only limited by duration
+        if (!GetBase()->IsPermanent() && (_ticksDone + 1) > totalTicks && !GetSpellInfo()->HasAttribute(SPELL_ATTR10_ROLLING_PERIODIC))
             break;
 
         ++_ticksDone;

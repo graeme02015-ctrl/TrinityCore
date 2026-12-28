@@ -2818,6 +2818,8 @@ float Unit::GetUnitDodgeChance(WeaponAttackType attType, Unit const* victim) con
     // Reduce dodge chance by attacker expertise rating
     if (GetTypeId() == TYPEID_PLAYER)
         chance -= ToPlayer()->GetExpertiseDodgeOrParryReduction(attType);
+    else if (HasUnitTypeMask(UNIT_MASK_GUARDIAN) && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
+        chance -= static_cast<Guardian const*>(this)->GetOwner()->ToPlayer()->GetExpertiseDodgeOrParryReduction(BASE_ATTACK);
     else
         chance -= GetTotalAuraModifier(SPELL_AURA_MOD_EXPERTISE) / 4.0f;
     return std::max(chance, 0.0f);
@@ -2858,6 +2860,8 @@ float Unit::GetUnitParryChance(WeaponAttackType attType, Unit const* victim) con
     // Reduce parry chance by attacker expertise rating
     if (GetTypeId() == TYPEID_PLAYER)
         chance -= ToPlayer()->GetExpertiseDodgeOrParryReduction(attType);
+    else if (HasUnitTypeMask(UNIT_MASK_GUARDIAN) && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
+        chance -= static_cast<Guardian const*>(this)->GetOwner()->ToPlayer()->GetExpertiseDodgeOrParryReduction(BASE_ATTACK);
     else
         chance -= GetTotalAuraModifier(SPELL_AURA_MOD_EXPERTISE) / 4.0f;
     return std::max(chance, 0.0f);
@@ -2928,6 +2932,9 @@ float Unit::GetUnitCriticalChanceDone(WeaponAttackType attackType) const
         if (!(ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_CRIT))
         {
             chance = 5.0f;
+            if (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
+                chance = GetOwner()->GetUnitCriticalChanceDone(static_cast<Guardian const*>(this)->GetOwnerCombatStatsAttackType());
+
             chance += GetTotalAuraModifier(SPELL_AURA_MOD_WEAPON_CRIT_PERCENT);
             chance += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_PCT);
         }
@@ -7025,7 +7032,7 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
 
     if (IsSummon())
         if (Unit* owner = GetOwner())
-            DoneTotalMod *= owner->GetTotalAuraMultiplier(IsPet() ? SPELL_AURA_MOD_DAMAGE_PCT_DONE_PET : SPELL_AURA_MOD_DAMAGE_PCT_DONE_SUMMON);
+            DoneTotalMod *= owner->GetTotalAuraMultiplier(IsPet() || IsHunterPet() ? SPELL_AURA_MOD_DAMAGE_PCT_DONE_PET : SPELL_AURA_MOD_DAMAGE_PCT_DONE_SUMMON);
 
     if (GetTypeId() == TYPEID_UNIT && !IsPet())
         DoneTotalMod *= ToCreature()->GetSpellDamageMod(ToCreature()->GetCreatureTemplate()->Classification);
@@ -7142,14 +7149,19 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
         // From caster spells
         if (caster)
         {
+            // hunter pets benefit from auras of their owner
+            ObjectGuid ownerGUID;
+            if (caster->IsGuardian() && static_cast<Guardian const*>(caster)->HasOwnerCombatStats())
+                ownerGUID = caster->GetOwnerGUID();
+
             TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SCHOOL_MASK_DAMAGE_FROM_CASTER, [caster, spellProto](AuraEffect const* aurEff) -> bool
             {
                 return aurEff->GetCasterGUID() == caster->GetGUID() && (aurEff->GetMiscValue() & spellProto->GetSchoolMask());
             });
 
-            TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER, [caster, spellProto](AuraEffect const* aurEff) -> bool
+            TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER, [caster, spellProto, &ownerGUID](AuraEffect const* aurEff) -> bool
             {
-                return aurEff->GetCasterGUID() == caster->GetGUID() && aurEff->IsAffectingSpell(spellProto);
+                return (aurEff->GetCasterGUID() == caster->GetGUID() || (!ownerGUID.IsEmpty() && aurEff->GetCasterGUID() == ownerGUID)) && aurEff->IsAffectingSpell(spellProto);
             });
 
             // Negative amounts reduce the damage the affected unit deals to the caster of the aura
@@ -7158,9 +7170,9 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
                 return aurEff->GetAmount() < 0 && aurEff->GetCasterGUID() == GetGUID() && (aurEff->GetMiscValue() & spellProto->GetSchoolMask());
             });
 
-            TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER_BY_LABEL, [caster, spellProto](AuraEffect const* aurEff) -> bool
+            TakenTotalMod *= GetTotalAuraMultiplier(SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER_BY_LABEL, [caster, spellProto, &ownerGUID](AuraEffect const* aurEff) -> bool
             {
-                return aurEff->GetCasterGUID() == caster->GetGUID() && spellProto->HasLabel(aurEff->GetMiscValue());
+                return (aurEff->GetCasterGUID() == caster->GetGUID() || (!ownerGUID.IsEmpty() && aurEff->GetCasterGUID() == ownerGUID)) && spellProto->HasLabel(aurEff->GetMiscValue());
             });
         }
 
@@ -7256,6 +7268,9 @@ float Unit::SpellCritChanceDone(Spell* spell, AuraEffect const* aurEff, SpellSch
             {
                 if (Player const* thisPlayer = ToPlayer())
                     return *thisPlayer->m_activePlayerData->SpellCritPercentage;
+
+                if (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
+                    return GetUnitCriticalChanceDone(attackType);
 
                 return m_baseSpellCritChance;
             };
@@ -8198,6 +8213,11 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
 
     if (!spellProto)
     {
+        // Versatility of pets comes from their owner, for players it is included in base damage
+        if (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
+            if (Player const* owner = GetSpellModOwner())
+                AddPct(DoneTotalMod, owner->GetRatingBonusValue(CR_VERSATILITY_DAMAGE_DONE) + owner->GetTotalAuraModifier(SPELL_AURA_MOD_VERSATILITY));
+
         // melee attack
         for (AuraEffect const* autoAttackDamage : GetAuraEffectsByType(SPELL_AURA_MOD_AUTOATTACK_DAMAGE))
             AddPct(DoneTotalMod, autoAttackDamage->GetAmount());
@@ -8205,7 +8225,7 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
 
     if (IsSummon())
         if (Unit* owner = GetOwner())
-            DoneTotalMod *= owner->GetTotalAuraMultiplier(IsPet() ? SPELL_AURA_MOD_DAMAGE_PCT_DONE_PET : SPELL_AURA_MOD_DAMAGE_PCT_DONE_SUMMON);
+            DoneTotalMod *= owner->GetTotalAuraMultiplier(IsPet() || IsHunterPet() ? SPELL_AURA_MOD_DAMAGE_PCT_DONE_PET : SPELL_AURA_MOD_DAMAGE_PCT_DONE_SUMMON);
 
     DoneTotalMod *= GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, creatureTypeMask);
 
@@ -8976,7 +8996,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
         {
             // Set creature speed rate
             float baseSpeedRate = 1.0f;
-            if (mtype == MOVE_RUN && GetTypeId() == TYPEID_UNIT && !GetOwnerGUID().IsPlayer() && !IsHunterPet())
+            if (mtype == MOVE_RUN && GetTypeId() == TYPEID_UNIT && !IsHunterPet()
+                && (!GetOwnerGUID().IsPlayer() || (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerCombatStats())))
                 baseSpeedRate = ToCreature()->GetCreatureTemplate()->speed_run;
 
             speed *= baseSpeedRate;
@@ -10762,12 +10783,18 @@ void Unit::TriggerAurasProcOnEvent(AuraApplicationList* myProcAuras, AuraApplica
         // needed for example for Cobra Strikes, pet does the attack, but aura is on owner
         if (Player* modOwner = GetSpellModOwner())
         {
-            if (modOwner != this && spell)
+            if (modOwner != this)
             {
                 AuraApplicationList modAuras;
                 for (auto itr = modOwner->GetAppliedAuras().begin(); itr != modOwner->GetAppliedAuras().end(); ++itr)
                 {
-                    if (spell->m_appliedMods.count(itr->second->GetBase()) != 0)
+                    Aura* aura = itr->second->GetBase();
+                    bool canProc = spell && spell->m_appliedMods.contains(aura);
+                    if (!canProc)
+                        if (SpellProcEntry const* procEntry = sSpellMgr->GetSpellProcEntry(aura->GetSpellInfo()))
+                            canProc = (procEntry->AttributesMask & PROC_ATTR_PET_CAN_PROC) != 0;
+
+                    if (canProc)
                         modAuras.push_front(itr->second);
                 }
                 modOwner->GetProcAurasTriggeredOnEvent(myAurasTriggeringProc, &modAuras, myProcEventInfo);

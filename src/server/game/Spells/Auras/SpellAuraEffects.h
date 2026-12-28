@@ -64,6 +64,7 @@ class TC_GAME_API AuraEffect
 
         int32 GetPeriodicTimer() const { return _periodicTimer; }
         void SetPeriodicTimer(int32 periodicTimer) { _periodicTimer = periodicTimer; }
+        int32 GetTimeToNextTick() const { return std::max(_period - _periodicTimer, 0); }
 
         SpellEffectValue CalculateAmount(Unit* caster);
         static Optional<SpellEffectValue> CalculateEstimatedAmount(Unit const* caster, Unit* target, SpellInfo const* spellInfo, SpellEffectInfo const& spellEffectInfo, SpellEffectValue amount, uint8 stack, AuraEffect const* aurEff);
@@ -71,6 +72,7 @@ class TC_GAME_API AuraEffect
         // Damage or healing added by attack power and spell power on each tick, without percentage bonuses
         SpellEffectValue CalculateFlatDoneBonus(Unit const* caster) const;
         static SpellEffectValue CalculateEstimatedfTotalPeriodicAmount(Unit const* caster, Unit* target, SpellInfo const* spellInfo, SpellEffectInfo const& spellEffectInfo, SpellEffectValue amount, uint8 stack);
+        void ApplyPeriodModifiers(Unit* caster, int32& period) const;
         void CalculatePeriodic(Unit* caster, bool resetPeriodicTimer = true, bool load = false);
         void CalculateSpellMod();
         void ChangeAmount(SpellEffectValue newAmount, bool mark = true, bool onStackOrReapply = false, AuraEffect const* triggeredBy = nullptr);
@@ -85,7 +87,7 @@ class TC_GAME_API AuraEffect
         void Update(uint32 diff, Unit* caster);
 
         uint32 GetTickNumber() const { return _ticksDone; }
-        uint32 GetRemainingTicks() const { return GetTotalTicks() - _ticksDone; }
+        uint32 GetRemainingTicks() const;
         uint32 GetTotalTicks() const;
         void ResetPeriodic(bool resetPeriodicTimer = false);
         void ResetTicks() { _ticksDone = 0; }

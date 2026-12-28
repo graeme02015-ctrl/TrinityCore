@@ -108,7 +108,7 @@ void WorldSession::HandlePetAction(WorldPackets::Pet::PetAction& packet)
         // If a pet is dismissed, m_Controlled will change
         std::vector<Unit*> controlled;
         for (Unit::ControlList::iterator itr = GetPlayer()->m_Controlled.begin(); itr != GetPlayer()->m_Controlled.end(); ++itr)
-            if ((*itr)->GetEntry() == pet->GetEntry() && (*itr)->IsAlive())
+            if (((*itr)->GetEntry() == pet->GetEntry() || (pet->IsHunterPet() && (*itr)->IsHunterPet())) && (*itr)->IsAlive())
                 controlled.push_back(*itr);
         for (std::vector<Unit*>::iterator itr = controlled.begin(); itr != controlled.end(); ++itr)
             HandlePetActionHelper(*itr, guid1, spellid, flag, guid2, packet.ActionPosition);

@@ -325,6 +325,8 @@ class TC_GAME_API Spell
         void EffectEnchantItemTmp();
         void EffectTameCreature();
         void EffectSummonPet();
+        void EffectSummonStabledPet();
+        void EffectSummonStabledPetAsGuardian();
         void EffectLearnPetSpell();
         void EffectWeaponDmg();
         void EffectForceCast();
@@ -819,6 +821,7 @@ class TC_GAME_API Spell
         // Damage and healing in effects need just calculate
         int32 m_damage;           // Damage  in effects count here
         int32 m_healing;          // Healing in effects count here
+        bool m_targetIsCrit = false; // Critical strike of the currently processed target
 
         // ******************************************
         // Spell trigger system

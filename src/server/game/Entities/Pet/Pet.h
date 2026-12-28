@@ -148,10 +148,15 @@ class TC_GAME_API Pet final : public Guardian
         std::string GetDebugInfo() const override;
 
     protected:
+        void RegenerateFocus();
+        void UpdateAnimalCompanion(uint32 diff);
+
         PetType m_petType;
         int32   m_duration;                                 // time until unsummon (used mostly for summoned guardians and not used for controlled pets)
         bool    m_loading;
         uint32  m_focusRegenTimer;
+        float   m_focusFraction;
+        uint32  m_animalCompanionTimer;
         uint32  m_groupUpdateMask;
 
         std::unique_ptr<DeclinedName> m_declinedname;
