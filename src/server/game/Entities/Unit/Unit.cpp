@@ -1930,7 +1930,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
                 // Reduce shield amount
                 absorbAurEff->ChangeAmount(absorbAurEff->GetAmount() - currentAbsorb);
                 // Aura cannot absorb anything more - remove it
-                if (absorbAurEff->GetAmount() <= 0)
+                if (absorbAurEff->GetAmountAsInt() <= 0)
                     absorbAurEff->GetBase()->Remove(AURA_REMOVE_BY_ENEMY_SPELL);
             }
         }
@@ -2007,7 +2007,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
             if (absorbAurEff->GetAmount() >= 0)
             {
                 absorbAurEff->ChangeAmount(absorbAurEff->GetAmount() - currentAbsorb);
-                if ((absorbAurEff->GetAmount() <= 0))
+                if (absorbAurEff->GetAmountAsInt() <= 0)
                     absorbAurEff->GetBase()->Remove(AURA_REMOVE_BY_ENEMY_SPELL);
             }
         }
@@ -2140,7 +2140,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
                 // Reduce shield amount
                 absorbAurEff->ChangeAmount(absorbAurEff->GetAmount() - currentAbsorb);
                 // Aura cannot absorb anything more - remove it
-                if (absorbAurEff->GetAmount() <= 0)
+                if (absorbAurEff->GetAmountAsInt() <= 0)
                     absorbAurEff->GetBase()->Remove(AURA_REMOVE_BY_ENEMY_SPELL);
             }
         }
@@ -7082,12 +7082,6 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
     // Custom scripted damage
     switch (spellProto->SpellFamilyName)
     {
-        case SPELLFAMILY_MAGE:
-            // Ice Lance (no unique family flag)
-            if (spellProto->Id == 228598)
-                if (victim->HasAuraState(AURA_STATE_FROZEN, spellProto, this))
-                    DoneTotalMod *= 3.0f;
-            break;
         case SPELLFAMILY_WARLOCK:
             // Shadow Bite (30% increase from each dot)
             if (spellProto->SpellFamilyFlags[1] & 0x00400000 && IsPet())
@@ -7268,6 +7262,10 @@ float Unit::SpellCritChanceDone(Spell* spell, AuraEffect const* aurEff, SpellSch
             {
                 if (Player const* thisPlayer = ToPlayer())
                     return *thisPlayer->m_activePlayerData->SpellCritPercentage;
+
+                if (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerSpellPower())
+                    if (Player const* owner = GetSpellModOwner())
+                        return *owner->m_activePlayerData->SpellCritPercentage;
 
                 if (IsGuardian() && static_cast<Guardian const*>(this)->HasOwnerCombatStats())
                     return GetUnitCriticalChanceDone(attackType);
