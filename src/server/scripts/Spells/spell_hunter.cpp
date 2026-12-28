@@ -434,6 +434,19 @@ static void TriggerDeathblow(Unit* hunter)
             hunter->GetSpellHistory()->ResetCharges(spellInfo->ChargeCategoryId);
 }
 
+// Replaces an ability with a follow up for a short time. These auras have one effect for each specialization's ability,
+// the client only accepts the first effect that leads to the same follow up, so apply only the one that is needed
+static void ReplaceAbility(Unit* hunter, uint32 overrideAuraId, uint32 abilityId)
+{
+    SpellInfo const* overrideAura = sSpellMgr->GetSpellInfo(overrideAuraId, hunter->GetMap()->GetDifficultyID());
+    if (!overrideAura)
+        return;
+
+    for (SpellEffectInfo const& effect : overrideAura->GetEffects())
+        if (effect.IsAura(SPELL_AURA_OVERRIDE_ACTIONBAR_SPELLS) && uint32(effect.MiscValue) == abilityId)
+            hunter->AddAura(overrideAura, 1 << effect.EffectIndex, hunter);
+}
+
 static void TriggerHuntmastersCall(Unit* hunter)
 {
     if (!hunter->HasAura(SPELL_HUNTER_HUNTMASTERS_CALL_TALENT))
@@ -1323,7 +1336,7 @@ class spell_hun_bestial_wrath : public SpellScript
 
         if (hunter->HasAura(SPELL_HUNTER_WAILING_DEAD))
         {
-            hunter->CastSpell(hunter, SPELL_HUNTER_WAILING_ARROW_OVERRIDE, TRIGGERED_FULL_MASK);
+            Hunter::ReplaceAbility(hunter, SPELL_HUNTER_WAILING_ARROW_OVERRIDE, SPELL_HUNTER_BESTIAL_WRATH);
             if (target)
                 Hunter::SummonDireBeast(hunter, target, true);
         }
@@ -4402,7 +4415,7 @@ class spell_hun_takedown : public SpellScript
         }
 
         if (hunter->HasAura(SPELL_HUNTER_MOONLIGHT_CHAKRAM_TALENT))
-            hunter->CastSpell(hunter, SPELL_HUNTER_MOONLIGHT_CHAKRAM_OVERRIDE, TRIGGERED_FULL_MASK);
+            Hunter::ReplaceAbility(hunter, SPELL_HUNTER_MOONLIGHT_CHAKRAM_OVERRIDE, SPELL_HUNTER_TAKEDOWN);
     }
 
     void Register() override
@@ -4689,7 +4702,7 @@ class spell_hun_trueshot : public SpellScript
 
         if (hunter->HasAura(SPELL_HUNTER_WAILING_DEAD))
         {
-            hunter->CastSpell(hunter, SPELL_HUNTER_WAILING_ARROW_OVERRIDE, TRIGGERED_FULL_MASK);
+            Hunter::ReplaceAbility(hunter, SPELL_HUNTER_WAILING_ARROW_OVERRIDE, SPELL_HUNTER_TRUESHOT);
             hunter->CastSpell(target ? target : hunter, SPELL_HUNTER_DARK_MINION_SUMMON, TRIGGERED_FULL_MASK);
         }
 
@@ -4697,7 +4710,7 @@ class spell_hun_trueshot : public SpellScript
             Hunter::ApplyMark(hunter, target);
 
         if (hunter->HasAura(SPELL_HUNTER_MOONLIGHT_CHAKRAM_TALENT))
-            hunter->CastSpell(hunter, SPELL_HUNTER_MOONLIGHT_CHAKRAM_OVERRIDE, TRIGGERED_FULL_MASK);
+            Hunter::ReplaceAbility(hunter, SPELL_HUNTER_MOONLIGHT_CHAKRAM_OVERRIDE, SPELL_HUNTER_TRUESHOT);
     }
 
     void Register() override
