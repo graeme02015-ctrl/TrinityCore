@@ -3266,15 +3266,9 @@ void Spell::DoSpellEffectHit(Unit* unit, SpellEffectInfo const& spellEffectInfo,
                                 caster->ModSpellDurationTime(m_spellInfo, hitInfo.AuraDuration, this);
                             else if (m_spellInfo->HasAttribute(SPELL_ATTR8_HASTE_AFFECTS_DURATION))
                             {
-                                int32 origDuration = hitInfo.AuraDuration;
-                                hitInfo.AuraDuration = 0;
-                                for (AuraEffect const* auraEff : hitInfo.HitAura->GetAuraEffects())
-                                    if (int32 period = auraEff->GetPeriod())  // period is hastened by UNIT_MOD_CAST_SPEED
-                                        hitInfo.AuraDuration = std::max(std::max(origDuration / period, 1) * period, hitInfo.AuraDuration);
-
-                                // if there is no periodic effect
-                                if (!hitInfo.AuraDuration)
-                                    hitInfo.AuraDuration = int32(origDuration * m_originalCaster->m_unitData->ModCastingSpeed);
+                                // periods are hastened as well, so the number of ticks stays the same
+                                if (Unit const* unitCaster = caster->ToUnit())
+                                    hitInfo.AuraDuration = std::max(int32(hitInfo.AuraDuration * unitCaster->m_unitData->ModCastingSpeed), 1);
                             }
 
                             if (refresh && m_spellInfo->HasAttribute(SPELL_ATTR13_PERIODIC_REFRESH_EXTENDS_DURATION))

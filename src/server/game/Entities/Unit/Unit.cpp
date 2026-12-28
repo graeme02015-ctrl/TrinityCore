@@ -775,7 +775,7 @@ void Unit::UpdateInterruptMask()
 bool Unit::HasAuraTypeWithFamilyFlags(AuraType auraType, uint32 familyName, flag128 familyFlags) const
 {
     for (AuraEffect const* aura : GetAuraEffectsByType(auraType))
-        if (aura->GetSpellInfo()->SpellFamilyName == familyName && aura->GetSpellInfo()->SpellFamilyFlags & familyFlags)
+        if (aura->GetSpellInfo()->SpellFamilyName == familyName && aura->GetSpellEffectInfo().SpellClassMask & familyFlags)
             return true;
     return false;
 }
@@ -1252,15 +1252,7 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
                 // Spell weapon based damage CAN BE crit & blocked at same time
                 if (blocked)
                 {
-                    // double blocked amount if block is critical
-                    uint32 value = victim->GetBlockPercent(GetLevel());
-                    if (victim->IsBlockCritical())
-                    {
-                        value *= 2; // double blocked percent
-                        value *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-                    }
-
-                    damageInfo->blocked = CalculatePct(damage, value);
+                    damageInfo->blocked = CalculatePct(damage, victim->CalculateBlockedDamagePercent(GetLevel()));
                     if (damage <= int32(damageInfo->blocked))
                     {
                         damageInfo->blocked = uint32(damage);
@@ -1472,13 +1464,7 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         case MELEE_HIT_BLOCK:
             damageInfo->TargetState = VICTIMSTATE_HIT;
             damageInfo->HitInfo    |= HITINFO_BLOCK;
-            // 30% damage blocked, double blocked amount if block is critical
-            damageInfo->Blocked = CalculatePct(damageInfo->Damage, damageInfo->Target->GetBlockPercent(GetLevel()));
-            if (damageInfo->Target->IsBlockCritical())
-            {
-                damageInfo->Blocked *= 2;
-                damageInfo->Blocked *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-            }
+            damageInfo->Blocked = CalculatePct(damageInfo->Damage, damageInfo->Target->CalculateBlockedDamagePercent(GetLevel()));
 
             damageInfo->OriginalDamage = damageInfo->Damage;
             damageInfo->Damage      -= damageInfo->Blocked;
@@ -2269,6 +2255,25 @@ static float CalcMeleeAttackRageGain(Unit const* attacker, WeaponAttackType attT
     return rage;
 }
 
+// Warriors generate Rage when an auto attack hits them, at most once per second (not part of client data)
+static void RewardRageForMeleeDamageTaken(Unit* victim, CalcDamageInfo const& damageInfo)
+{
+    static constexpr uint32 SPELL_WARRIOR_CLASS_AURA = 137047;
+    static constexpr float RAGE_PER_HIT = 3.0f;
+
+    if (victim->GetTypeId() != TYPEID_PLAYER || victim->GetClass() != CLASS_WARRIOR || victim->GetPowerType() != POWER_RAGE || !victim->IsAlive())
+        return;
+
+    if (!damageInfo.Damage && !damageInfo.Absorb && !damageInfo.Blocked)
+        return;
+
+    if (victim->GetSpellHistory()->HasCooldown(SPELL_WARRIOR_CLASS_AURA))
+        return;
+
+    victim->GetSpellHistory()->AddCooldown(SPELL_WARRIOR_CLASS_AURA, 0, 1s);
+    victim->ModifyPower(POWER_RAGE, int32(std::lround(RAGE_PER_HIT * 10.0f * sWorld->getRate(RATE_POWER_RAGE_INCOME))), false);
+}
+
 void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extra)
 {
     if (HasUnitFlag(UNIT_FLAG_PACIFIED))
@@ -2353,6 +2358,9 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extr
 
             DealMeleeDamage(&damageInfo, true);
 
+            if (this != victim)
+                RewardRageForMeleeDamageTaken(victim, damageInfo);
+
             DamageInfo dmgInfo(damageInfo);
             Unit::ProcSkillsAndAuras(damageInfo.Attacker, damageInfo.Target, damageInfo.ProcAttacker, damageInfo.ProcVictim, PROC_SPELL_TYPE_NONE, PROC_SPELL_PHASE_NONE, dmgInfo.GetHitMask(), nullptr, &dmgInfo, nullptr);
 
@@ -2429,7 +2437,7 @@ MeleeHitOutcome Unit::RollMeleeOutcomeAgainst(Unit const* victim, WeaponAttackTy
     bool canDodge = victim->GetTypeId() != TYPEID_PLAYER || canParryOrBlock;
 
     // if victim is casting or cc'd it can't avoid attacks
-    if (victim->IsNonMeleeSpellCast(false, false, true) || victim->HasUnitState(UNIT_STATE_CONTROLLED))
+    if (!victim->CanDefendWhileCasting() || victim->HasUnitState(UNIT_STATE_CONTROLLED))
     {
         canDodge = false;
         canParryOrBlock = false;
@@ -2589,6 +2597,18 @@ bool Unit::IsBlockCritical() const
     return false;
 }
 
+float Unit::CalculateBlockedDamagePercent(uint8 attackerLevel) const
+{
+    float blockPercent = GetBlockPercent(attackerLevel);
+
+    // double blocked amount if block is critical
+    if (IsBlockCritical())
+        blockPercent *= 2.0f * GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
+
+    // critical blocks are limited the same way as normal blocks and armor
+    return std::min(blockPercent, MAX_BLOCK_PERCENT);
+}
+
 float Unit::GetMechanicResistChance(SpellInfo const* spellInfo) const
 {
     if (!spellInfo)
@@ -2664,7 +2684,7 @@ SpellMissInfo Unit::MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo
     bool canBlock = !spellInfo->HasAttribute(SPELL_ATTR8_NO_ATTACK_BLOCK);
 
     // if victim is casting or cc'd it can't avoid attacks
-    if (victim->IsNonMeleeSpellCast(false, false, true) || victim->HasUnitState(UNIT_STATE_CONTROLLED))
+    if (!victim->CanDefendWhileCasting() || victim->HasUnitState(UNIT_STATE_CONTROLLED))
     {
         canDodge = false;
         canParry = false;
@@ -2924,7 +2944,7 @@ float Unit::GetUnitCriticalChanceTaken(Unit const* attacker, WeaponAttackType at
     if (attackType != RANGED_ATTACK)
         chance += GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE);
 
-    chance += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_VERSUS_TARGET_HEALTH, [this](AuraEffect const* aurEff)
+    chance += attacker->GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_VERSUS_TARGET_HEALTH, [this](AuraEffect const* aurEff)
     {
         return !HealthBelowPct(aurEff->GetMiscValueB());
     });
@@ -3235,6 +3255,25 @@ void Unit::CancelAutoRepeatSpell()
         if (Player* player = ToPlayer())
             player->SendAutoRepeatCancel(this);
     }
+}
+
+bool Unit::CanDefendWhileCasting() const
+{
+    auto allowsDefense = [](Spell const* spell)
+    {
+        return spell->GetSpellInfo()->HasAttribute(SPELL_ATTR10_CAN_DODGE_PARRY_WHILE_CASTING);
+    };
+
+    if (Spell const* genericSpell = m_currentSpells[CURRENT_GENERIC_SPELL])
+        if (genericSpell->getState() != SPELL_STATE_FINISHED && genericSpell->getState() != SPELL_STATE_LAUNCHED
+            && genericSpell->GetCastTime() && !allowsDefense(genericSpell))
+            return false;
+
+    if (Spell const* channeledSpell = m_currentSpells[CURRENT_CHANNELED_SPELL])
+        if (channeledSpell->getState() != SPELL_STATE_FINISHED && !allowsDefense(channeledSpell))
+            return false;
+
+    return true;
 }
 
 bool Unit::IsNonMeleeSpellCast(bool withDelayed, bool skipChanneled /*= false*/, bool skipAutorepeat /*= false*/, bool isAutoshoot /*= false*/,
@@ -7296,13 +7335,6 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
                             crit_chance = 0.0f;
                         break;
                 }
-
-                // Spell crit suppression
-                if (GetTypeId() == TYPEID_UNIT)
-                {
-                    int32 const levelDiff = static_cast<int32>(GetLevelForTarget(caster)) - caster->GetLevel();
-                    crit_chance -= levelDiff * 1.0f;
-                }
             }
             break;
         }
@@ -7317,13 +7349,17 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
             return 0.f;
     }
 
-    // for this types the bonus was already added in GetUnitCriticalChance, do not add twice
-    if (caster && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_RANGED)
+    if (caster)
     {
         crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER_WITH_ABILITIES, [caster, spellInfo](AuraEffect const* aurEff) -> bool
         {
             return aurEff->GetCasterGUID() == caster->GetGUID() && aurEff->IsAffectingSpell(spellInfo);
         });
+    }
+
+    // for this types the bonus was already added in GetUnitCriticalChanceTaken, do not add twice
+    if (caster && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE && spellInfo->DmgClass != SPELL_DAMAGE_CLASS_RANGED)
+    {
         crit_chance += GetTotalAuraModifier(SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER, [caster](AuraEffect const* aurEff) -> bool
         {
             return aurEff->GetCasterGUID() == caster->GetGUID();

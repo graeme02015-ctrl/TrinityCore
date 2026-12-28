@@ -22834,7 +22834,7 @@ int32 Player::IsAffectedBySpellmod(SpellInfo const* spellInfo, SpellModifier con
                 return 0;
             break;
         case SpellModOp::CritChance: // mod crit to spells that can't crit
-            if (!spellInfo->HasAttribute(SPELL_ATTR0_CU_CAN_CRIT))
+            if (!spellInfo->HasAttribute(SPELL_ATTR0_CU_CAN_CRIT) && !spellInfo->HasAttribute(SPELL_ATTR8_PERIODIC_CAN_CRIT))
                 return 0;
             break;
         case SpellModOp::PointsIndex0: // check if spell has any effect at that index
@@ -27090,13 +27090,13 @@ void Player::AtExitCombat()
 
 float Player::GetBlockPercent(uint8 attackerLevel) const
 {
-    float blockArmor = float(*m_activePlayerData->ShieldBlock);
+    float blockArmor = float(*m_activePlayerData->ShieldBlock) * GetTotalAuraMultiplier(SPELL_AURA_MOD_BLOCK_VALUE_PCT);
     float armorConstant = sDB2Manager.EvaluateExpectedStat(ExpectedStatType::ArmorConstant, attackerLevel, -2, 0, CLASS_NONE, 0);
 
     if (!(blockArmor + armorConstant))
         return 0;
 
-    return std::min(blockArmor / (blockArmor + armorConstant), 0.85f);
+    return std::min(blockArmor / (blockArmor + armorConstant) * 100.0f, MAX_BLOCK_PERCENT);
 }
 
 void Player::SetCanParry(bool value)

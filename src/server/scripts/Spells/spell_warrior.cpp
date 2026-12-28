@@ -313,10 +313,55 @@ static Unit* GetPrimaryTarget(Unit const* caster)
     return selected && caster->IsValidAttackTarget(selected) ? selected : nullptr;
 }
 
-static void RavagerStrike(Unit* caster, Position const& position)
+// marks Ravager spells that were cast by Whirling Blade, the value is its duration
+struct WhirlingBladeCast
 {
-    caster->CastSpell(position, SPELL_WARRIOR_RAVAGER_DAMAGE, MakeTriggeredArgs(nullptr));
+    int32 Duration;
+};
+
+static void RavagerStrike(Unit* caster, Position const& position, Optional<WhirlingBladeCast> const& whirlingBlade = {})
+{
+    CastSpellExtraArgs args = MakeTriggeredArgs(nullptr);
+    if (whirlingBlade)
+        args.SetCustomArg(*whirlingBlade);
+
+    caster->CastSpell(position, SPELL_WARRIOR_RAVAGER_DAMAGE, args);
     caster->SendPlaySpellVisual(position, SPELL_VISUAL_RAVAGER, 0, 0, 0.0f, true);
+}
+
+static void CastRavaged(Unit* caster, Unit* target, Spell const* ravager)
+{
+    CastSpellExtraArgs args = MakeTriggeredArgs(ravager);
+    if (WhirlingBladeCast const* whirlingBlade = std::any_cast<WhirlingBladeCast>(&ravager->m_customArg))
+    {
+        // never shortens the debuff of a longer Ravager
+        if (Aura const* ravaged = target->GetAura(SPELL_WARRIOR_RAVAGED, caster->GetGUID()))
+            if (ravaged->GetDuration() > whirlingBlade->Duration)
+                return;
+
+        args.AddSpellMod(SPELLVALUE_DURATION, whirlingBlade->Duration);
+    }
+
+    caster->CastSpell(target, SPELL_WARRIOR_RAVAGED, args);
+}
+
+// a new Shield Block adds its duration to one that is still active
+static void CastShieldBlock(Unit* caster, Spell const* triggeringSpell)
+{
+    int32 remaining = 0;
+    if (Aura const* shieldBlock = caster->GetAura(SPELL_WARRIOR_SHIELD_BLOCK_AURA))
+        remaining = std::max(shieldBlock->GetDuration(), 0);
+
+    CastTriggered(caster, caster, SPELL_WARRIOR_SHIELD_BLOCK_AURA, triggeringSpell);
+
+    if (remaining)
+    {
+        if (Aura* shieldBlock = caster->GetAura(SPELL_WARRIOR_SHIELD_BLOCK_AURA))
+        {
+            shieldBlock->SetMaxDuration(shieldBlock->GetMaxDuration() + remaining);
+            shieldBlock->SetDuration(shieldBlock->GetMaxDuration());
+        }
+    }
 }
 
 static void CastReapTheStorm(Unit* caster, Spell const* triggeringSpell)
@@ -489,7 +534,7 @@ class spell_warr_armored_to_the_teeth : public AuraScript
             return;
 
         SpellEffIndex const pctIndex = owner->GetPrimarySpecialization() == ChrSpecialization::WarriorProtection ? EFFECT_2 : EFFECT_1;
-        amount = CalculatePct(SpellEffectValue(owner->GetArmor()), GetEffectInfo(pctIndex).CalcValue());
+        amount = CalculatePct(SpellEffectValue(owner->GetArmor()), GetEffectInfo(pctIndex).CalcValue(owner));
     }
 
     void HandlePeriodic(AuraEffect const* /*aurEff*/) const
@@ -740,10 +785,8 @@ class spell_warr_bladestorm : public AuraScript
         if (!imminentDemise || period <= 0 || GetMaxDuration() <= 0)
             return;
 
-        float strikes = float(GetMaxDuration()) / period;
-        if (GetSpellInfo()->HasAttribute(SPELL_ATTR8_MELEE_HASTE_AFFECTS_PERIODIC))
-            strikes /= std::max<float>(caster->m_unitData->ModHaste, 0.1f);
-
+        // haste shortens both duration and period afterwards
+        float const strikes = float(GetMaxDuration()) / period;
         period = int32(period * strikes / (strikes + imminentDemise->GetStackAmount()));
     }
 
@@ -3892,7 +3935,7 @@ class spell_warr_rampaging_ruin : public SpellScript
 };
 
 // 228920 - Ravager
-class spell_warr_ravager : public AuraScript
+class spell_warr_ravager_aura : public AuraScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
@@ -3943,14 +3986,46 @@ class spell_warr_ravager : public AuraScript
 
     void Register() override
     {
-        AfterEffectApply += AuraEffectApplyFn(spell_warr_ravager::HandleApply, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
-        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_ravager::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+        AfterEffectApply += AuraEffectApplyFn(spell_warr_ravager_aura::HandleApply, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_warr_ravager_aura::HandlePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
     }
 
     static constexpr float ChaseRange = 40.0f;
 
     ObjectGuid _enemy;
     Position _position;
+};
+
+// 228920 - Ravager
+class spell_warr_ravager : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_RAVAGED });
+    }
+
+    bool Load() override
+    {
+        return std::any_cast<WhirlingBladeCast>(&GetSpell()->m_customArg) != nullptr;
+    }
+
+    // Whirling Blade runs beside a Ravager cast by the player, so it must not touch that aura
+    void PreventAura(WorldObject*& target)
+    {
+        target = nullptr;
+    }
+
+    void HandleRavaged(SpellEffIndex effIndex)
+    {
+        PreventHitDefaultEffect(effIndex);
+        CastRavaged(GetCaster(), GetHitUnit(), GetSpell());
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_warr_ravager::PreventAura, EFFECT_1, TARGET_UNIT_CASTER);
+        OnEffectHitTarget += SpellEffectFn(spell_warr_ravager::HandleRavaged, EFFECT_2, SPELL_EFFECT_TRIGGER_MISSILE);
+    }
 };
 
 // 156287 - Ravager
@@ -3963,7 +4038,7 @@ class spell_warr_ravager_damage : public SpellScript
 
     void HandleRavaged(SpellEffIndex /*effIndex*/) const
     {
-        CastTriggered(GetCaster(), GetHitUnit(), SPELL_WARRIOR_RAVAGED, GetSpell());
+        CastRavaged(GetCaster(), GetHitUnit(), GetSpell());
     }
 
     void HandleRage() const
@@ -4394,7 +4469,7 @@ class spell_warr_shield_block : public SpellScript
 
     void HandleHitTarget(SpellEffIndex /*effIndex*/)
     {
-        GetCaster()->CastSpell(nullptr, SPELL_WARRIOR_SHIELD_BLOCK_AURA, true);
+        CastShieldBlock(GetCaster(), GetSpell());
     }
 
     void Register() override
@@ -4414,7 +4489,7 @@ class spell_warr_shield_charge : public SpellScript
     void HandleDummy(SpellEffIndex /*effIndex*/)
     {
         GetCaster()->CastSpell(GetHitUnit(), SPELL_WARRIOR_SHIELD_CHARGE_EFFECT, true);
-        CastTriggered(GetCaster(), GetCaster(), SPELL_WARRIOR_SHIELD_BLOCK_AURA, GetSpell());
+        CastShieldBlock(GetCaster(), GetSpell());
     }
 
     void Register() override
@@ -5495,12 +5570,18 @@ class spell_warr_whirling_blade : public AuraScript
         if (period <= 0)
             return;
 
-        for (int32 delay = period; delay <= aurEff->GetAmountAsInt(); delay += period)
+        WhirlingBladeCast const whirlingBlade{ .Duration = aurEff->GetAmountAsInt() };
+
+        CastSpellExtraArgs args = MakeTriggeredArgs(nullptr);
+        args.SetCustomArg(whirlingBlade);
+        caster->CastSpell(eventInfo.GetActionTarget(), SPELL_WARRIOR_RAVAGER, args);
+
+        for (int32 delay = period; delay <= whirlingBlade.Duration; delay += period)
         {
-            caster->m_Events.AddEventAtOffset([caster, enemyGuid = eventInfo.GetActionTarget()->GetGUID(), position = eventInfo.GetActionTarget()->GetPosition()]
+            caster->m_Events.AddEventAtOffset([caster, whirlingBlade, enemyGuid = eventInfo.GetActionTarget()->GetGUID(), position = eventInfo.GetActionTarget()->GetPosition()]
             {
                 Unit const* enemy = ObjectAccessor::GetUnit(*caster, enemyGuid);
-                RavagerStrike(caster, enemy ? enemy->GetPosition() : position);
+                RavagerStrike(caster, enemy ? enemy->GetPosition() : position, whirlingBlade);
             }, Milliseconds(delay));
         }
     }
@@ -5652,7 +5733,7 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_raging_blow_cooldown_reset);
     RegisterSpellScript(spell_warr_rallying_cry);
     RegisterSpellScript(spell_warr_rampaging_ruin);
-    RegisterSpellScript(spell_warr_ravager);
+    RegisterSpellAndAuraScriptPair(spell_warr_ravager, spell_warr_ravager_aura);
     RegisterSpellScript(spell_warr_ravager_damage);
     RegisterSpellScript(spell_warr_reap_the_storm);
     RegisterSpellAndAuraScriptPair(spell_warr_recklessness, spell_warr_recklessness_aura);

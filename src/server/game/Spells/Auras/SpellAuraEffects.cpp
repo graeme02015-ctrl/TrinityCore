@@ -344,7 +344,7 @@ NonDefaultConstructible<pAuraEffectHandler> AuraEffectHandler[TOTAL_AURAS]=
     &AuraEffect::HandleNoImmediateEffect,                         //269 SPELL_AURA_MOD_IGNORE_TARGET_RESIST implemented in Unit::CalcAbsorbResist and CalcArmorReducedDamage
     &AuraEffect::HandleNoImmediateEffect,                         //270 SPELL_AURA_MOD_SCHOOL_MASK_DAMAGE_FROM_CASTER    implemented in Unit::SpellDamageBonusTaken and Unit::MeleeDamageBonusTaken
     &AuraEffect::HandleNoImmediateEffect,                         //271 SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER    implemented in Unit::SpellDamageBonusTaken and Unit::MeleeDamageBonusTaken
-    &AuraEffect::HandleNULL,                                      //272 SPELL_AURA_MOD_BLOCK_VALUE_PCT
+    &AuraEffect::HandleNoImmediateEffect,                         //272 SPELL_AURA_MOD_BLOCK_VALUE_PCT implemented in Player::GetBlockPercent
     &AuraEffect::HandleNULL,                                      //273 SPELL_AURA_X_RAY implemented clientside
     &AuraEffect::HandleNULL,                                      //274 SPELL_AURA_MOD_BLOCK_VALUE_FLAT
     &AuraEffect::HandleNoImmediateEffect,                         //275 SPELL_AURA_MOD_IGNORE_SHAPESHIFT Use SpellClassMask for spell select
@@ -710,7 +710,7 @@ NonDefaultConstructible<pAuraEffectHandler> AuraEffectHandler[TOTAL_AURAS]=
     &AuraEffect::HandleNULL,                                      //635 SPELL_AURA_635
     &AuraEffect::HandleNULL,                                      //636 SPELL_AURA_636
     &AuraEffect::HandleNoImmediateEffect,                         //637 SPELL_AURA_MOD_EXPLORATION_EXPERIENCE implemented in Player::CheckAreaExplore
-    &AuraEffect::HandleNoImmediateEffect,                         //638 SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT implemented in Unit::CalculateMeleeDamage andUnit::CalculateSpellDamageTaken
+    &AuraEffect::HandleNoImmediateEffect,                         //638 SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT implemented in Unit::CalculateBlockedDamagePercent
     &AuraEffect::HandleNULL,                                      //639 SPELL_AURA_639
     &AuraEffect::HandleUnused,                                    //640 SPELL_AURA_640
     &AuraEffect::HandleUnused,                                    //641 SPELL_AURA_641
@@ -851,6 +851,15 @@ SpellEffectValue AuraEffect::CalculateAmount(Unit* caster)
             // Remaining damage must roll over without percentage bonuses
             // They are applied again on every tick and would multiply the damage with each refresh
             SpellEffectValue flatDoneBonus = CalculateFlatDoneBonus(caster);
+
+            // The part of the duration that is too short for another tick must not be lost
+            double exactTicks = double(GetBase()->GetMaxDuration()) / _period;
+            if (GetSpellInfo()->HasAttribute(SPELL_ATTR5_EXTRA_INITIAL_PERIOD))
+                exactTicks += 1.0;
+
+            if (exactTicks > totalTicks)
+                amount += (amount + flatDoneBonus) * (exactTicks / totalTicks - 1.0);
+
             amount = std::accumulate(std::begin(periodicAuras), std::end(periodicAuras), amount, [&](SpellEffectValue val, AuraEffect const* aurEff)
             {
                 if (aurEff->GetCasterGUID() == GetCasterGUID() && aurEff->GetId() == GetId() && aurEff->GetEffIndex() == GetEffIndex())
