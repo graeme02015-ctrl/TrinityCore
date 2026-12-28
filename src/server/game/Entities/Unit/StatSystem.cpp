@@ -1182,16 +1182,41 @@ static constexpr OwnerCombatStatsCoefficients HunterGuardianCombatStats[] =
     { 255153, 1.0f, 1.0f, 2000, false }                     // Dark Minion
 };
 
+struct OwnerSpellPowerCoefficient
+{
+    uint32 Entry;
+    float SpellPower;                                       // share of the owner's spell power
+};
+
+static constexpr OwnerSpellPowerCoefficient MageGuardianSpellPower[] =
+{
+    {  31216, 0.55f },                                      // Mirror Image
+    {  78116, 0.75f },                                      // Water Elemental
+    { 223453, 1.0f }                                        // Arcane Phoenix
+};
+
 static constexpr float HUNTER_PET_ATTACK_POWER_COEFFICIENT = 0.6f;
 static constexpr uint32 SPELL_HUNTER_PET_FRENZY = 1264934;
 
 void Guardian::InitOwnerCombatStats()
 {
     m_ownerAttackPowerCoefficient = 0.0f;
+    m_ownerSpellPowerCoefficient = 0.0f;
     m_autoAttackDamageMultiplier = 1.0f;
 
     Player const* owner = m_owner->ToPlayer();
-    if (!owner || owner->GetClass() != CLASS_HUNTER)
+    if (!owner)
+        return;
+
+    if (owner->GetClass() == CLASS_MAGE)
+    {
+        auto itr = std::ranges::find(MageGuardianSpellPower, GetEntry(), &OwnerSpellPowerCoefficient::Entry);
+        if (itr != std::ranges::end(MageGuardianSpellPower))
+            m_ownerSpellPowerCoefficient = itr->SpellPower;
+        return;
+    }
+
+    if (owner->GetClass() != CLASS_HUNTER)
         return;
 
     if (IsHunterPet())
@@ -1214,6 +1239,14 @@ void Guardian::InitOwnerCombatStats()
     // auto attacks only scale with attack power
     SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, 0.0f);
     SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, 0.0f);
+}
+
+int32 Guardian::GetBonusDamage() const
+{
+    if (HasOwnerSpellPower())
+        return int32(m_owner->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_MAGIC) * m_ownerSpellPowerCoefficient);
+
+    return m_bonusSpellDamage;
 }
 
 WeaponAttackType Guardian::GetOwnerCombatStatsAttackType() const

@@ -31001,6 +31001,7 @@ Pet* Player::SummonPet(uint32 entry, Optional<PetSaveMode> slot, float x, float 
     pet->FillPetInfo(&petStable.UnslottedPets.emplace_back());
 
     pet->InitPetCreateSpells();
+    pet->SetReactState(REACT_ASSIST);
     pet->SavePetToDB(PET_SAVE_AS_CURRENT);
     PetSpellInitialize();
 

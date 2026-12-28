@@ -5661,6 +5661,68 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
     });
 
+    // Blizzard
+    ApplySpellFix({ 190357 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, {}, {}, {});
+    });
+
+    // Frozen Orb
+    ApplySpellFix({ 84721 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Meteor (Isothermic Core)
+    ApplySpellFix({ 438607 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, {}, {}, {});
+    });
+
+    // Arcane Pulse
+    ApplySpellFix({ 1241462, 1243460 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Arcane Surge
+    ApplySpellFix({ 365350 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_2, {}, {});
+    });
+
+    // Arcane Echo
+    // Meteorite
+    // Flamestrike, Meteorite (Arcane Phoenix)
+    ApplySpellFix({ 342232, 449569, 450462, 456139 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, {}, {}, {});
+    });
+
+    // Flamestrike (Pyromaniac)
+    ApplySpellFix({ 460476 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
+    });
+
+    // Prismatic Bolt
+    ApplySpellFix({ 1295939 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(5, 0, {}, {}, {}, {});
+    });
+
+    // Touch of the Magi
+    ApplySpellFix({ 210833 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->_LoadSqrtTargetLimit(1, 1, {}, {}, {}, {});
+    });
+
+    // Conflagration
+    ApplySpellFix({ 1271173 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->MaxAffectedTargets = 8;
+    });
+
     // Meteor
     ApplySpellFix({ 351140 }, [](SpellInfo* spellInfo)
     {

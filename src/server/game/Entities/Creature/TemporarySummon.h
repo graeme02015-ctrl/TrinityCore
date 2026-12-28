@@ -145,12 +145,13 @@ class TC_GAME_API Guardian : public Minion
         void UpdateAttackPowerAndDamage(bool ranged = false) override;
         void UpdateDamagePhysical(WeaponAttackType attType) override;
 
-        int32 GetBonusDamage() const { return m_bonusSpellDamage; }
+        int32 GetBonusDamage() const;
         float GetBonusStatFromOwner(Stats stat) const { return m_statFromOwner[stat]; }
         void SetBonusDamage(int32 damage);
 
-        // Pets whose combat stats come from their owner: attack power is a share of the owner's, critical strike, haste and versatility are the owner's
-        bool HasOwnerCombatStats() const { return m_ownerAttackPowerCoefficient > 0.0f; }
+        // Pets whose combat stats come from their owner: attack power or spell power is a share of the owner's, critical strike, haste and versatility are the owner's
+        bool HasOwnerCombatStats() const { return m_ownerAttackPowerCoefficient > 0.0f || HasOwnerSpellPower(); }
+        bool HasOwnerSpellPower() const { return m_ownerSpellPowerCoefficient > 0.0f; }
         WeaponAttackType GetOwnerCombatStatsAttackType() const;
 
         // A stabled hunter pet that fights next to the pet that was called (Animal Companion, Nature's Ally)
@@ -166,6 +167,7 @@ class TC_GAME_API Guardian : public Minion
         int32   m_bonusSpellDamage;
         float   m_statFromOwner[MAX_STATS];
         float   m_ownerAttackPowerCoefficient;
+        float   m_ownerSpellPowerCoefficient = 0.0f;
         float   m_autoAttackDamageMultiplier;
         bool    m_inheritsOwnerHaste = true;
         float   m_ownerAttackPower;
