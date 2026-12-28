@@ -163,6 +163,7 @@ public:
         ReactStates ReactState = ReactStates(0);
         PetType Type = MAX_PET_TYPE;
         bool WasRenamed = false;
+        bool IsFavorite = false;
     };
 
     Optional<uint32> CurrentPetIndex;                               // index into ActivePets or UnslottedPets if highest bit is set
@@ -181,6 +182,20 @@ public:
 
         if (Optional<uint32> unslottedPetIndex = GetCurrentUnslottedPetIndex())
             return *unslottedPetIndex < UnslottedPets.size() ? &UnslottedPets[*unslottedPetIndex] : nullptr;
+
+        return nullptr;
+    }
+
+    // finds pets in active and stable slots
+    PetInfo* GetSlottedPet(uint32 petNumber)
+    {
+        for (Optional<PetInfo>& pet : ActivePets)
+            if (pet && pet->PetNumber == petNumber)
+                return &*pet;
+
+        for (Optional<PetInfo>& pet : StabledPets)
+            if (pet && pet->PetNumber == petNumber)
+                return &*pet;
 
         return nullptr;
     }

@@ -531,6 +531,7 @@ void Pet::SavePetToDB(PetSaveMode mode)
         stmt->setUInt32(14, m_unitData->CreatedBySpell);
         stmt->setUInt8(15, getPetType());
         stmt->setUInt16(16, GetSpecialization());
+        stmt->setBool(17, owner->GetPetStable()->GetCurrentPet()->IsFavorite);
         trans->Append(stmt);
 
         CharacterDatabase.CommitTransaction(trans);

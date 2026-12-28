@@ -273,4 +273,17 @@ void SetPetSlot::Read()
     _worldPacket >> DestSlot;
     _worldPacket >> StableMaster;
 }
+
+void SetPetSpecialization::Read()
+{
+    _worldPacket >> PetNumber;
+    _worldPacket >> SpecID;
+    _worldPacket >> StableMaster;
+}
+
+void SetPetFavorite::Read()
+{
+    _worldPacket >> Slot;
+    _worldPacket >> Bits<1>(Favorite);
+}
 }

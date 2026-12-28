@@ -29861,7 +29861,7 @@ void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slo
     ufPet.ModifyValue(&UF::StablePetInfo::CreatureID).SetValue(pet.CreatureId);
     ufPet.ModifyValue(&UF::StablePetInfo::DisplayID).SetValue(pet.DisplayId);
     ufPet.ModifyValue(&UF::StablePetInfo::ExperienceLevel).SetValue(pet.Level);
-    ufPet.ModifyValue(&UF::StablePetInfo::PetFlags).SetValue(flags);
+    ufPet.ModifyValue(&UF::StablePetInfo::PetFlags).SetValue(flags | (pet.IsFavorite ? PET_STABLE_FAVORITE : 0));
     ufPet.ModifyValue(&UF::StablePetInfo::Name).SetValue(pet.Name);
     ufPet.ModifyValue(&UF::StablePetInfo::Specialization).SetValue(pet.SpecializationId);
 }
@@ -29885,9 +29885,8 @@ void Player::UpdatePetSpecialization(uint32 petNumber, uint16 specializationId)
     if (!m_petStable)
         return;
 
-    for (Optional<PetStable::PetInfo>& pet : m_petStable->ActivePets)
-        if (pet && pet->PetNumber == petNumber)
-            pet->SpecializationId = specializationId;
+    if (PetStable::PetInfo* pet = m_petStable->GetSlottedPet(petNumber))
+        pet->SpecializationId = specializationId;
 
     if (!m_activePlayerData->PetStable.has_value())
         return;
@@ -29898,6 +29897,102 @@ void Player::UpdatePetSpecialization(uint32 petNumber, uint16 specializationId)
             .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
             .ModifyValue(&UF::StableInfo::Pets, index)
             .ModifyValue(&UF::StablePetInfo::Specialization), specializationId);
+}
+
+void Player::SetPetSpecialization(uint32 petNumber, uint16 specializationId)
+{
+    PetStable::PetInfo* petInfo = m_petStable ? m_petStable->GetSlottedPet(petNumber) : nullptr;
+    if (!petInfo || petInfo->Type != HUNTER_PET)
+    {
+        GetSession()->SendPetStableResult(StableResult::NotFound);
+        return;
+    }
+
+    // only the specializations offered to this player are valid
+    uint32 classIndex = HasAuraType(SPELL_AURA_OVERRIDE_PET_SPECS) ? PET_SPEC_OVERRIDE_CLASS_INDEX : 0;
+    ChrSpecializationEntry const* specialization = sChrSpecializationStore.LookupEntry(specializationId);
+    if (!specialization || specialization->OrderIndex < 0 || specialization->OrderIndex >= MAX_SPECIALIZATIONS
+        || sDB2Manager.GetChrSpecializationByIndex(classIndex, specialization->OrderIndex) != specialization)
+    {
+        GetSession()->SendPetStableResult(StableResult::InternalError);
+        return;
+    }
+
+    if (petInfo->SpecializationId == specializationId)
+        return;
+
+    // the summoned pet also swaps its spells
+    Pet* pet = GetPet();
+    if (pet && pet->GetCharmInfo() && pet->GetCharmInfo()->GetPetNumber() == petNumber)
+    {
+        // still loading, it would apply its previous specialization afterwards
+        if (pet->IsLoading())
+        {
+            GetSession()->SendPetStableResult(StableResult::InternalError);
+            return;
+        }
+
+        pet->SetSpecialization(specializationId);
+    }
+
+    UpdatePetSpecialization(petNumber, specializationId);
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_PET_SPECIALIZATION);
+    stmt->setUInt16(0, specializationId);
+    stmt->setUInt64(1, GetGUID().GetCounter());
+    stmt->setUInt32(2, petNumber);
+    CharacterDatabase.Execute(stmt);
+}
+
+void Player::SetPetFavorite(PetSaveMode slot, bool favorite)
+{
+    PetStable::PetInfo* petInfo = nullptr;
+    if (m_petStable && m_activePlayerData->PetStable.has_value())
+    {
+        if (IsActivePetSlot(slot))
+        {
+            if (Optional<PetStable::PetInfo>& pet = m_petStable->ActivePets[slot - PET_SAVE_FIRST_ACTIVE_SLOT])
+                petInfo = &*pet;
+        }
+        else if (IsStabledPetSlot(slot))
+        {
+            if (Optional<PetStable::PetInfo>& pet = m_petStable->StabledPets[slot - PET_SAVE_FIRST_STABLE_SLOT])
+                petInfo = &*pet;
+        }
+    }
+
+    if (!petInfo || petInfo->Type != HUNTER_PET)
+    {
+        GetSession()->SendPetStableResult(StableResult::NotFound);
+        return;
+    }
+
+    if (petInfo->IsFavorite == favorite)
+        return;
+
+    petInfo->IsFavorite = favorite;
+
+    int32 index = m_activePlayerData->PetStable->Pets.FindIndexIf([petNumber = petInfo->PetNumber](UF::StablePetInfo const& pet) { return pet.PetNumber == petNumber; });
+    if (index >= 0)
+    {
+        auto petFlags = m_values.ModifyValue(&Player::m_activePlayerData)
+            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+            .ModifyValue(&UF::StableInfo::Pets, index)
+            .ModifyValue(&UF::StablePetInfo::PetFlags);
+
+        if (favorite)
+            SetUpdateFieldFlagValue(petFlags, PET_STABLE_FAVORITE);
+        else
+            RemoveUpdateFieldFlagValue(petFlags, PET_STABLE_FAVORITE);
+    }
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_PET_FAVORITE);
+    stmt->setBool(0, favorite);
+    stmt->setUInt64(1, GetGUID().GetCounter());
+    stmt->setUInt32(2, petInfo->PetNumber);
+    CharacterDatabase.Execute(stmt);
+
+    GetSession()->SendPetStableResult(StableResult::FavoriteToggle);
 }
 
 void Player::SetPetSlot(uint32 petNumber, PetSaveMode dstPetSlot)
@@ -30327,6 +30422,7 @@ void Player::_LoadPetStable(uint32 summonedPetNumber, PreparedQueryResult result
             petInfo.CreatedBySpellId = fields[13].GetUInt32();
             petInfo.Type = PetType(fields[14].GetUInt8());
             petInfo.SpecializationId = fields[15].GetUInt16();
+            petInfo.IsFavorite = fields[16].GetBool();
             // pets tamed before new pets received a specialization
             if (!petInfo.SpecializationId && petInfo.Type == HUNTER_PET)
                 petInfo.SpecializationId = Pet::GetDefaultSpecialization(petInfo.CreatureId, this);

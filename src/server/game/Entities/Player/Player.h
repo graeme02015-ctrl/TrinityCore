@@ -1347,6 +1347,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         PetStable const* GetPetStable() const { return m_petStable.get(); }
         void UpdatePetName(uint32 petNumber, std::string const& name);
         void UpdatePetSpecialization(uint32 petNumber, uint16 specializationId);
+        void SetPetSpecialization(uint32 petNumber, uint16 specializationId);
+        void SetPetFavorite(PetSaveMode slot, bool favorite);
         void AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slot, PetStableFlags flags);
         void SetPetSlot(uint32 petNumber, PetSaveMode dstPetSlot);
         ObjectGuid GetStableMaster() const;
