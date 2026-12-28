@@ -1351,7 +1351,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void SetStableMaster(ObjectGuid stableMaster);
 
         Pet* GetPet() const;
-        Guardian* SummonStabledPet(uint32 spellId, Milliseconds duration);   // summons a stabled hunter pet that fights next to the current pet
+        PetStable::PetInfo const* GetUnusedStabledPet() const;              // first hunter pet that is not summoned yet, bonus slot is preferred
+        Guardian* SummonStabledPet(PetStable::PetInfo const* petInfo, uint32 spellId, Milliseconds duration);   // summons a stabled hunter pet that fights next to the current pet
         Pet* SummonPet(uint32 entry, Optional<PetSaveMode> slot, float x, float y, float z, float ang, uint32 despwtime, bool* isNew = nullptr);
         void RemovePet(Pet* pet, PetSaveMode mode, bool returnreagent = false);
         void DeletePetFromDB(uint32 petNumber);

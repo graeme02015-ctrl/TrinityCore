@@ -2816,7 +2816,7 @@ void Spell::EffectSummonStabledPet()
     if (!owner)
         return;
 
-    if (Guardian* companion = owner->SummonStabledPet(m_spellInfo->Id, 0ms))
+    if (Guardian* companion = owner->SummonStabledPet(owner->GetUnusedStabledPet(), m_spellInfo->Id, 0ms))
     {
         companion->SetAnimalCompanion();
         ExecuteLogEffectSummonObject(effectInfo->Effect, companion);
@@ -2832,7 +2832,13 @@ void Spell::EffectSummonStabledPetAsGuardian()
     if (!owner)
         return;
 
-    if (Guardian* guardian = owner->SummonStabledPet(m_spellInfo->Id, Milliseconds(m_spellInfo->CalcDuration(m_originalCaster))))
+    // copy of the current pet if there is no other one
+    PetStable::PetInfo const* petInfo = owner->GetUnusedStabledPet();
+    if (!petInfo)
+        if (PetStable const* petStable = owner->GetPetStable())
+            petInfo = petStable->GetCurrentPet();
+
+    if (Guardian* guardian = owner->SummonStabledPet(petInfo, m_spellInfo->Id, Milliseconds(m_spellInfo->CalcDuration(m_originalCaster))))
         ExecuteLogEffectSummonObject(effectInfo->Effect, guardian);
 }
 

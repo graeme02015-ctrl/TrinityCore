@@ -752,6 +752,9 @@ void Pet::UpdateAnimalCompanion(uint32 diff)
         if (controlled->IsGuardian() && static_cast<Guardian const*>(controlled)->IsAnimalCompanion())
             return;
 
+    if (!owner->GetUnusedStabledPet())
+        return;
+
     owner->CastSpell(owner, callCompanionAuras.front()->GetSpellEffectInfo().TriggerSpell, TRIGGERED_FULL_MASK);
 }
 

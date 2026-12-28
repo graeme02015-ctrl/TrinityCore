@@ -30701,7 +30701,7 @@ Guild const* Player::GetGuild() const
     return guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
 }
 
-Guardian* Player::SummonStabledPet(uint32 spellId, Milliseconds duration)
+PetStable::PetInfo const* Player::GetUnusedStabledPet() const
 {
     PetStable const* petStable = GetPetStable();
     if (!petStable)
@@ -30741,9 +30741,11 @@ Guardian* Player::SummonStabledPet(uint32 spellId, Milliseconds duration)
     selectPet(petStable->ActivePets);
     selectPet(petStable->StabledPets);
 
-    if (!petInfo)
-        petInfo = petStable->GetCurrentPet();
+    return petInfo;
+}
 
+Guardian* Player::SummonStabledPet(PetStable::PetInfo const* petInfo, uint32 spellId, Milliseconds duration)
+{
     if (!petInfo)
         return nullptr;
 
