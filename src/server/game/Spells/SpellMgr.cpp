@@ -5575,6 +5575,13 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, 2643, EFFECT_0, {}, {});
     });
 
+    // Laceration
+    ApplySpellFix({ 459560 }, [](SpellInfo* spellInfo)
+    {
+        // bleed made of damage that was already dealt
+        spellInfo->Attributes |= SPELL_ATTR0_NO_ACTIVE_DEFENSE;
+    });
+
     // Boar Charge
     ApplySpellFix({ 471938 }, [](SpellInfo* spellInfo)
     {

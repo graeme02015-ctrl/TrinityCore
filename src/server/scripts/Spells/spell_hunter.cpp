@@ -22,6 +22,7 @@
  */
 
 #include "ScriptMgr.h"
+#include "AreaTrigger.h"
 #include "AreaTriggerAI.h"
 #include "CellImpl.h"
 #include "CombatManager.h"
@@ -245,6 +246,9 @@ enum HunterSpells
     SPELL_HUNTER_SPOTTING_EAGLE                     = 1219616,
     SPELL_HUNTER_STALK_AND_STRIKE                   = 1266069,
     SPELL_HUNTER_STAMPEDE                           = 472741,
+    SPELL_HUNTER_STAMPEDE_BEAST_1                   = 201591,
+    SPELL_HUNTER_STAMPEDE_BEAST_2                   = 201610,
+    SPELL_HUNTER_STAMPEDE_BEAST_3                   = 234490,
     SPELL_HUNTER_STAMPEDE_DAMAGE                    = 201594,
     SPELL_HUNTER_STAMPEDE_PERIODIC                  = 1258344,
     SPELL_HUNTER_STAMPEDE_READY                     = 1258338,
@@ -460,6 +464,25 @@ static void SummonDireBeast(Unit* hunter, Unit* target, bool forceDarkHound = fa
 
     hunter->CastSpell(target, summonSpellId, TRIGGERED_FULL_MASK);
     TriggerHuntmastersCall(hunter);
+}
+
+// Sends the pet at the target, for commands of its owner
+static void ChargeTarget(Guardian* pet, Unit* target)
+{
+    static constexpr float ChargeSpeed = 42.0f;
+
+    if (pet->IsAIEnabled() && pet->GetVictim() != target)
+        pet->AI()->AttackStart(target);
+
+    if (pet->IsWithinMeleeRange(target) || pet->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_CHARGING))
+        return;
+
+    PathGenerator path(pet);
+    if (!path.CalculatePath(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) || path.GetPathType() & PATHFIND_NOPATH)
+        return;
+
+    path.ShortenPathUntilDist({ target->GetPositionX(), target->GetPositionY(), target->GetPositionZ() }, pet->GetCombatReach() + target->GetCombatReach());
+    pet->GetMotionMaster()->MoveCharge(path, ChargeSpeed);
 }
 
 // Fires at most once per 500 milliseconds, no matter if the previous attempt attracted a beast or not
@@ -2511,8 +2534,6 @@ struct areatrigger_hun_implosive_trap : AreaTriggerAI
 // 34026 - Kill Command
 class spell_hun_kill_command : public SpellScript
 {
-    static constexpr float ChargeSpeed = 42.0f;
-
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo
@@ -2542,19 +2563,6 @@ class spell_hun_kill_command : public SpellScript
         return SPELL_CAST_OK;
     }
 
-    static void ChargeTarget(Guardian* pet, Unit* target)
-    {
-        if (pet->IsWithinMeleeRange(target) || pet->HasUnitState(UNIT_STATE_ROOT | UNIT_STATE_CHARGING))
-            return;
-
-        PathGenerator path(pet);
-        if (!path.CalculatePath(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) || path.GetPathType() & PATHFIND_NOPATH)
-            return;
-
-        path.ShortenPathUntilDist({ target->GetPositionX(), target->GetPositionY(), target->GetPositionZ() }, pet->GetCombatReach() + target->GetCombatReach());
-        pet->GetMotionMaster()->MoveCharge(path, ChargeSpeed);
-    }
-
     void HandleHitTarget(SpellEffIndex /*effIndex*/) const
     {
         Unit* hunter = GetCaster();
@@ -2562,10 +2570,7 @@ class spell_hun_kill_command : public SpellScript
 
         for (Guardian* pet : Hunter::GetStabledPets(hunter))
         {
-            if (pet->IsAIEnabled() && pet->GetVictim() != target)
-                pet->AI()->AttackStart(target);
-
-            ChargeTarget(pet, target);
+            Hunter::ChargeTarget(pet, target);
             pet->CastSpell(target, SPELL_HUNTER_KILL_COMMAND_BEAST_MASTERY_DAMAGE, TRIGGERED_FULL_MASK);
         }
 
@@ -4030,7 +4035,58 @@ class spell_hun_stampede_aura : public AuraScript
 {
     static constexpr float StampedeRadius = 10.0f;
     // beasts of each wave reach the target one after another
-    static constexpr std::array<Milliseconds, 3> HitDelays = { 600ms, 900ms, 1200ms };
+    static constexpr std::array<Milliseconds, 3> HitDelays = { 0ms, 300ms, 600ms };
+
+    static constexpr AreaTriggerCreatePropertiesId BeastAreaTrigger = { .Id = 5754, .IsCustom = false };
+    static constexpr std::array<uint32, 3> BeastVisuals = { SPELL_HUNTER_STAMPEDE_BEAST_1, SPELL_HUNTER_STAMPEDE_BEAST_2, SPELL_HUNTER_STAMPEDE_BEAST_3 };
+    static constexpr Milliseconds BeastInterval = 250ms;
+    static constexpr Milliseconds BeastDuration = 2500ms;
+    static constexpr float BeastSpeed = 24.0f;
+    static constexpr float BeastStartDistance = 4.0f;   // behind the hunter
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo(BeastVisuals);
+    }
+
+    // a beast that runs from behind the hunter through the target, only a visual
+    static void SendBeast(Unit* hunter, Position const& target, uint32 visualSpellId)
+    {
+        SpellInfo const* visual = sSpellMgr->AssertSpellInfo(visualSpellId, DIFFICULTY_NONE);
+        float angle = hunter->GetExactDist2d(target) > 1.0f ? hunter->GetAbsoluteAngle(target) : hunter->GetOrientation();
+        float side = frand(-5.0f, 5.0f);
+
+        auto getPoint = [&](float distance)
+        {
+            Position point = hunter->GetPosition();
+            point.m_positionX += std::cos(angle) * distance - std::sin(angle) * side;
+            point.m_positionY += std::sin(angle) * distance + std::cos(angle) * side;
+            point.SetOrientation(angle);
+            hunter->UpdateAllowedPositionZ(point.m_positionX, point.m_positionY, point.m_positionZ);
+            return point;
+        };
+
+        Position start = getPoint(-BeastStartDistance);
+        AreaTrigger* beast = AreaTrigger::CreateAreaTrigger(BeastAreaTrigger, start, BeastDuration.count(), hunter, nullptr,
+            { hunter->GetCastSpellXSpellVisualId(visual), 0 }, visual);
+        if (!beast)
+            return;
+
+        Position end = getPoint(BeastSpeed * FloatMilliseconds(BeastDuration).count() / float(IN_MILLISECONDS) - BeastStartDistance);
+        std::array<G3D::Vector3, 2> path = { G3D::Vector3(start.m_positionX, start.m_positionY, start.m_positionZ), G3D::Vector3(end.m_positionX, end.m_positionY, end.m_positionZ) };
+        beast->InitSplines(path, BeastSpeed, false);
+    }
+
+    void SendBeasts(Unit* hunter, Unit const* target) const
+    {
+        // the last wave has no other wave behind it
+        uint32 count = GetDuration() > 1000 ? 8 : 4;
+        for (uint32 i = 0; i < count; ++i)
+            hunter->m_Events.AddEventAtOffset([hunter, position = target->GetPosition(), visual = BeastVisuals[i % BeastVisuals.size()]]
+            {
+                SendBeast(hunter, position, visual);
+            }, BeastInterval * i);
+    }
 
     // the first wave is the extra initial tick
     void HandlePeriodic(AuraEffect const* /*aurEff*/) const
@@ -4043,6 +4099,9 @@ class spell_hun_stampede_aura : public AuraScript
         if (!target)
             return;
 
+        SendBeasts(hunter, target);
+
+        Milliseconds arrival(int32((hunter->GetExactDist2d(target) + BeastStartDistance) / BeastSpeed * IN_MILLISECONDS));
         for (Milliseconds delay : HitDelays)
             hunter->m_Events.AddEventAtOffset([hunter, position = target->GetPosition()]
             {
@@ -4053,7 +4112,7 @@ class spell_hun_stampede_aura : public AuraScript
                 for (Unit* enemy : targets)
                     if (enemy->IsWithinDist3d(&position, StampedeRadius + enemy->GetCombatReach()) && hunter->IsValidAttackTarget(enemy))
                         hunter->CastSpell(enemy, SPELL_HUNTER_STAMPEDE_DAMAGE, TRIGGERED_FULL_MASK);
-            }, delay);
+            }, arrival + delay);
     }
 
     void Register() override
@@ -4914,10 +4973,28 @@ class spell_hun_wild_thrash : public SpellScript
         return Hunter::GetCalledPet(GetCaster()) ? SPELL_CAST_OK : SPELL_FAILED_NO_PET;
     }
 
+    // the pet thrashes where its charge ends
+    static void ThrashOnArrival(Unit* pet, ObjectGuid const& targetGUID, uint32 checksLeft)
+    {
+        Unit const* target = ObjectAccessor::GetUnit(*pet, targetGUID);
+        if (checksLeft && target && target->IsAlive() && !pet->HasUnitState(UNIT_STATE_ROOT) && !pet->IsWithinMeleeRange(target))
+        {
+            pet->m_Events.AddEventAtOffset([pet, targetGUID, checksLeft] { ThrashOnArrival(pet, targetGUID, checksLeft - 1); }, 100ms);
+            return;
+        }
+
+        if (pet->IsAlive())
+            pet->CastSpell(pet, SPELL_HUNTER_WILD_THRASH_DAMAGE, TRIGGERED_FULL_MASK);
+    }
+
+    // custom: in retail the pets thrash where they stand
     void HandleHitTarget(SpellEffIndex /*effIndex*/) const
     {
         for (Guardian* pet : Hunter::GetStabledPets(GetCaster()))
-            pet->CastSpell(pet, SPELL_HUNTER_WILD_THRASH_DAMAGE, TRIGGERED_FULL_MASK);
+        {
+            Hunter::ChargeTarget(pet, GetHitUnit());
+            ThrashOnArrival(pet, GetHitUnit()->GetGUID(), 15);
+        }
     }
 
     void HandleAfterCast() const
