@@ -1677,6 +1677,12 @@ class spell_warr_deep_wounds_crit : public AuraScript
         return ValidateSpellInfo({ SPELL_WARRIOR_DEEP_WOUNDS });
     }
 
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        // shares its family flags with Slam
+        return eventInfo.GetSpellInfo() && eventInfo.GetSpellInfo()->Id != SPELL_WARRIOR_CONCUSSIVE_SLAM;
+    }
+
     void HandleProc(AuraEffect const* /*aurEff*/, ProcEventInfo const& eventInfo) const
     {
         CastTriggered(GetTarget(), eventInfo.GetActionTarget(), SPELL_WARRIOR_DEEP_WOUNDS, eventInfo.GetProcSpell());
@@ -1684,6 +1690,7 @@ class spell_warr_deep_wounds_crit : public AuraScript
 
     void Register() override
     {
+        DoCheckProc += AuraCheckProcFn(spell_warr_deep_wounds_crit::CheckProc);
         OnEffectProc += AuraEffectProcFn(spell_warr_deep_wounds_crit::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
     }
 };
@@ -1912,13 +1919,30 @@ class spell_warr_dreadnaught : public SpellScript
 
     void HandleWave(SpellEffIndex /*effIndex*/) const
     {
-        if (GetHitUnit() == GetExplTargetUnit())
-            GetCaster()->CastSpell(GetHitUnit()->GetPosition(), SPELL_WARRIOR_DREADNAUGHT_DAMAGE, MakeTriggeredArgs(GetSpell()));
+        CastSpellExtraArgs args = MakeTriggeredArgs(GetSpell());
+        args.SetCustomArg(GetHitUnit()->GetGUID());
+        GetCaster()->CastSpell(GetHitUnit()->GetPosition(), SPELL_WARRIOR_DREADNAUGHT_DAMAGE, args);
     }
 
     void Register() override
     {
         OnEffectHitTarget += SpellEffectFn(spell_warr_dreadnaught::HandleWave, EFFECT_0, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 315961 - Dreadnaught
+class spell_warr_dreadnaught_damage : public SpellScript
+{
+    // since 12.1 the wave does not damage the target that was struck by Overpower
+    void RemoveOverpowerTarget(std::list<WorldObject*>& targets) const
+    {
+        if (ObjectGuid const* overpowerTarget = std::any_cast<ObjectGuid>(&GetSpell()->m_customArg))
+            std::erase_if(targets, [&](WorldObject const* target) { return target->GetGUID() == *overpowerTarget; });
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_warr_dreadnaught_damage::RemoveOverpowerTarget, EFFECT_0, TARGET_UNIT_RECT_CASTER_TO_DEST_ENEMY);
     }
 };
 
@@ -2296,6 +2320,12 @@ class spell_warr_fervor_of_battle : public SpellScript
 {
 public:
     struct FreeSlam { };
+
+    // costs no Rage and is not an ability used by the player
+    static bool IsFreeSlam(Spell const* spell)
+    {
+        return spell && spell->m_customArg.type() == typeid(FreeSlam);
+    }
 
 private:
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -2882,9 +2912,9 @@ class spell_warr_master_of_warfare : public AuraScript
         return ValidateSpellInfo({ SPELL_WARRIOR_MASTER_OF_WARFARE_PROC });
     }
 
-    bool CheckProc(ProcEventInfo const& /*eventInfo*/)
+    bool CheckProc(ProcEventInfo const& eventInfo)
     {
-        if (GetTarget()->HasAura(SPELL_WARRIOR_MASTER_OF_WARFARE_PROC))
+        if (GetTarget()->HasAura(SPELL_WARRIOR_MASTER_OF_WARFARE_PROC) || spell_warr_fervor_of_battle::IsFreeSlam(eventInfo.GetProcSpell()))
             return false;
 
         // The chance is not in the spell data. It grows with every failed attempt and averages 15%
@@ -5021,7 +5051,7 @@ class spell_warr_tactician : public AuraScript
     static bool CheckEffectProc(AuraScript const&, AuraEffect const* aurEff, ProcEventInfo const& eventInfo)
     {
         SpellInfo const* procSpell = eventInfo.GetSpellInfo();
-        if (!procSpell)
+        if (!procSpell || spell_warr_fervor_of_battle::IsFreeSlam(eventInfo.GetProcSpell()))
             return false;
 
         if (!procSpell->CalcPowerCost(POWER_RAGE, false, eventInfo.GetActor(), SpellSchoolMask(procSpell->SchoolMask)))
@@ -5666,6 +5696,7 @@ void AddSC_warrior_spell_scripts()
     RegisterSpellScript(spell_warr_devastating_focus);
     RegisterSpellScript(spell_warr_devastator);
     RegisterSpellScript(spell_warr_dreadnaught);
+    RegisterSpellScript(spell_warr_dreadnaught_damage);
     RegisterSpellScript(spell_warr_earthquaker);
     RegisterSpellScript(spell_warr_enrage_proc);
     RegisterSpellScript(spell_warr_execute);
