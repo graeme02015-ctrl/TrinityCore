@@ -4728,7 +4728,12 @@ void StablePetInfo::WriteCreate(ByteBuffer& data, Player const* receiver, Player
     data << uint32(DisplayID);
     data << uint32(ExperienceLevel);
     data << uint8(PetFlags);
+    data << uint8(LoyaltyLevel);
     data << uint32(Specialization);
+    data << uint32(LoyaltyPoints);
+    data << uint32(Happiness);
+    data << uint32(Experience);
+    data << uint32(NextLevelExperience);
     data.WriteBits(Name->size(), 8);
     data.FlushBits();
     data << WorldPackets::SizedString::Data(*Name);
@@ -4740,7 +4745,7 @@ void StablePetInfo::WriteUpdate(bool ignoreChangesMask, ByteBuffer& data, Player
     if (ignoreChangesMask)
         changesMask.SetAll();
 
-    data.WriteBits(changesMask.GetBlock(0), 9);
+    data.WriteBits(changesMask.GetBlock(0), 14);
 
     data.FlushBits();
     if (changesMask[0])
@@ -4771,7 +4776,27 @@ void StablePetInfo::WriteUpdate(bool ignoreChangesMask, ByteBuffer& data, Player
         }
         if (changesMask[8])
         {
+            data << uint8(LoyaltyLevel);
+        }
+        if (changesMask[9])
+        {
             data << uint32(Specialization);
+        }
+        if (changesMask[10])
+        {
+            data << uint32(LoyaltyPoints);
+        }
+        if (changesMask[11])
+        {
+            data << uint32(Happiness);
+        }
+        if (changesMask[12])
+        {
+            data << uint32(Experience);
+        }
+        if (changesMask[13])
+        {
+            data << uint32(NextLevelExperience);
         }
         if (changesMask[6])
         {
@@ -4797,7 +4822,12 @@ void StablePetInfo::ClearChangesMask()
     Base::ClearChangesMask(ExperienceLevel);
     Base::ClearChangesMask(Name);
     Base::ClearChangesMask(PetFlags);
+    Base::ClearChangesMask(LoyaltyLevel);
     Base::ClearChangesMask(Specialization);
+    Base::ClearChangesMask(LoyaltyPoints);
+    Base::ClearChangesMask(Happiness);
+    Base::ClearChangesMask(Experience);
+    Base::ClearChangesMask(NextLevelExperience);
     _changesMask.ResetAll();
 }
 

@@ -1173,7 +1173,7 @@ struct WeeklySpellUse : public IsUpdateFieldStructureTag
     bool operator!=(WeeklySpellUse const& right) const { return !(*this == right); }
 };
 
-struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<9>
+struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<14>
 {
     UpdateField<uint32, 0, 1> PetSlot;
     UpdateField<uint32, 0, 2> PetNumber;
@@ -1182,7 +1182,12 @@ struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<9
     UpdateField<uint32, 0, 5> ExperienceLevel;
     UpdateField<std::string, 0, 6> Name;
     UpdateField<uint8, 0, 7> PetFlags;
-    UpdateField<uint32, 0, 8> Specialization;
+    UpdateField<uint8, 0, 8> LoyaltyLevel;
+    UpdateField<uint32, 0, 9> Specialization;
+    UpdateField<uint32, 0, 10> LoyaltyPoints;
+    UpdateField<uint32, 0, 11> Happiness;
+    UpdateField<uint32, 0, 12> Experience;
+    UpdateField<uint32, 0, 13> NextLevelExperience;
 
     using OwnerObject = Player;
     void WriteCreate(ByteBuffer& data, Player const* receiver, Player const* owner) const;

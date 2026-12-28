@@ -30,6 +30,13 @@ WorldPacket const* PetSpells::Write()
     _worldPacket << uint8(Flag);
     _worldPacket << uint8(ReactState);
     _worldPacket.append(ActionButtons.data(), ActionButtons.size());
+    // 12.1.7 raised the number of action bar slots from 10 to 18 (Enum.PetActionbuttonType Slot11 - Slot18), the pet bar doesn't show the new ones
+    // attack, follow, move to, first spell, empty slot, assist, defensive, passive
+    for (std::size_t slot : { 0, 1, 2, 3 })
+        _worldPacket << int32(ActionButtons[slot]);
+    _worldPacket << int32(0x16000000);
+    for (std::size_t slot : { 7, 8, 9 })
+        _worldPacket << int32(ActionButtons[slot]);
     _worldPacket << Size<uint32>(Actions);
     _worldPacket << Size<uint32>(Cooldowns);
     _worldPacket << Size<uint32>(SpellHistory);
