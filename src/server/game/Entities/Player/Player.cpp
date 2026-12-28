@@ -27090,13 +27090,13 @@ void Player::AtExitCombat()
 
 float Player::GetBlockPercent(uint8 attackerLevel) const
 {
-    float blockArmor = float(*m_activePlayerData->ShieldBlock);
+    float blockArmor = float(*m_activePlayerData->ShieldBlock) * GetTotalAuraMultiplier(SPELL_AURA_MOD_BLOCK_VALUE_PCT);
     float armorConstant = sDB2Manager.EvaluateExpectedStat(ExpectedStatType::ArmorConstant, attackerLevel, -2, 0, CLASS_NONE, 0);
 
     if (!(blockArmor + armorConstant))
         return 0;
 
-    return std::min(blockArmor / (blockArmor + armorConstant), 0.85f);
+    return std::min(blockArmor / (blockArmor + armorConstant) * 100.0f, MAX_BLOCK_PERCENT);
 }
 
 void Player::SetCanParry(bool value)
