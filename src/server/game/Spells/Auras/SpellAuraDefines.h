@@ -527,7 +527,7 @@ enum AuraType : uint32
     SPELL_AURA_440                                          = 440,
     SPELL_AURA_441                                          = 441,  // NYI
     SPELL_AURA_MOD_READINESS                                = 442,
-    SPELL_AURA_MOD_LEECH                                    = 443,  // NYI
+    SPELL_AURA_MOD_LEECH                                    = 443,
     SPELL_AURA_444                                          = 444,
     SPELL_AURA_445                                          = 445,
     SPELL_AURA_BONUS_ACTION_BAR                             = 446,  // forces client to display specific action bar, just like SpellShapeshiftForm::BonusActionBar
