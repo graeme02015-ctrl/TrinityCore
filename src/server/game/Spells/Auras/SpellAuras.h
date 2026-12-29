@@ -241,6 +241,7 @@ class TC_GAME_API Aura
         void SetLastStackDuration(int32 duration);
         // Extends auras with separate stack durations, every stack lasts longer
         void ExtendStackDurations(Milliseconds duration);
+        void AddStackWithDuration(int32 duration);          // the other stacks keep their durations
 
         uint8 GetCharges() const { return m_procCharges; }
         void SetCharges(uint8 charges);

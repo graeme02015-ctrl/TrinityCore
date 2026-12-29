@@ -1088,6 +1088,26 @@ void Aura::ExtendStackDurations(Milliseconds duration)
     SetDuration(newDuration);
 }
 
+void Aura::AddStackWithDuration(int32 duration)
+{
+    int32 oldStackAmount = m_stackAmount;
+    int32 longestDuration = std::max(m_duration, duration);
+    int32 longestMaxDuration = std::max(m_maxDuration, duration);
+    Trinity::Containers::FlatSet<AuraStackDropInfo> stackDropTimes = m_stackDropTimes;
+
+    ModStackAmount(1);
+
+    // refreshing the aura changed them
+    m_stackDropTimes = std::move(stackDropTimes);
+    AddStackDropTime(GameTime::Now() + Milliseconds(duration), 1);
+    if (m_stackAmount == oldStackAmount)
+        RemoveStackDropTime(1);
+
+    m_maxDuration = longestMaxDuration;
+    m_duration = longestDuration;
+    SetNeedClientUpdateForTargets();
+}
+
 void Aura::SetCharges(uint8 charges)
 {
     if (m_procCharges == charges)
