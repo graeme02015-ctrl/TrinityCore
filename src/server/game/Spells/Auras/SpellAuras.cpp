@@ -1829,6 +1829,43 @@ bool Aura::CanStackWith(Aura const* existingAura) const
         if (m_spellInfo->HasAttribute(SPELL_ATTR3_DOT_STACKING_RULE))
             return true;
 
+        // damage over time from different casters stacks even when it was applied by an area spell
+        // creature spells are left out, several creatures of a pack share those on purpose
+        auto hasPersonalDamageEffect = [](SpellInfo const* spellInfo)
+        {
+            for (SpellEffectInfo const& spellEffectInfo : spellInfo->GetEffects())
+            {
+                switch (spellEffectInfo.ApplyAuraName)
+                {
+                    case SPELL_AURA_PERIODIC_DAMAGE:
+                    case SPELL_AURA_PERIODIC_WEAPON_PERCENT_DAMAGE:
+                    case SPELL_AURA_PERIODIC_LEECH:
+                    case SPELL_AURA_PERIODIC_DAMAGE_PERCENT:
+                        if (spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC)
+                            return true;
+                        break;
+                    // auras that only change what the target takes from their own caster
+                    case SPELL_AURA_MOD_SCHOOL_MASK_DAMAGE_FROM_CASTER:
+                    case SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER:
+                    case SPELL_AURA_MOD_SPELL_DAMAGE_FROM_CASTER_BY_LABEL:
+                    case SPELL_AURA_MOD_MELEE_DAMAGE_FROM_CASTER:
+                    case SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER:
+                    case SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER_WITH_ABILITIES:
+                    case SPELL_AURA_MOD_CRIT_CHANCE_FOR_CASTER_PET:
+                    case SPELL_AURA_BYPASS_ARMOR_FOR_CASTER:
+                    case SPELL_AURA_MOD_CRITICAL_DAMAGE_TAKEN_FROM_CASTER:
+                    case SPELL_AURA_MOD_HEALING_TAKEN_FROM_CASTER:
+                        return true;
+                    default:
+                        break;
+                }
+            }
+            return false;
+        };
+
+        if (hasPersonalDamageEffect(m_spellInfo) && hasPersonalDamageEffect(existingSpellInfo))
+            return true;
+
         // check same periodic auras
         auto hasPeriodicNonAreaEffect = [](SpellInfo const* spellInfo)
         {
