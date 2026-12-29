@@ -3396,6 +3396,12 @@ void SpellMgr::LoadSpellInfoCorrections()
 {
     uint32 oldMSTime = getMSTime();
 
+    // Leech
+    ApplySpellFix({ 143924 }, [](SpellInfo* spellInfo)
+    {
+        spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
+    });
+
     // Some spells have no amplitude set
     {
         ApplySpellFix({

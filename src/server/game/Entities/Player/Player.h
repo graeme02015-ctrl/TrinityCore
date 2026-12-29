@@ -2221,6 +2221,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void UpdateMastery();
         void UpdateVersatilityDamageDone();
         void UpdateHealingDonePercentMod();
+        void UpdateLeechPercentage();
         bool CanUseMastery() const;
 
         void CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bool addTotalPct, float& minDamage, float& maxDamage) const override;

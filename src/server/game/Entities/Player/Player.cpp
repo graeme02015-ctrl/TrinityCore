@@ -5347,9 +5347,15 @@ void Player::UpdateRating(CombatRating cr)
             UpdateCorruption();
             break;
         case CR_SPEED:
+            SetUpdateFieldStatValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::Speed), GetRatingBonusValue(cr));
+            UpdateSpeed(MOVE_RUN);
+            UpdateSpeed(MOVE_SWIM);
+            break;
         case CR_RESILIENCE_PLAYER_DAMAGE:
         case CR_RESILIENCE_CRIT_TAKEN:
+            break;
         case CR_LIFESTEAL:
+            UpdateLeechPercentage();
             break;
         case CR_HASTE_MELEE:
         case CR_HASTE_RANGED:
@@ -5394,6 +5400,8 @@ void Player::UpdateRating(CombatRating cr)
             break;
         }
         case CR_AVOIDANCE:
+            SetUpdateFieldStatValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::Avoidance), GetRatingBonusValue(cr));
+            break;
         case CR_STURDINESS:
         case CR_UNUSED_7:
             break;

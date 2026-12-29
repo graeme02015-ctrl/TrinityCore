@@ -447,6 +447,8 @@ void Unit::Update(uint32 p_time)
 
     m_combatManager.Update(p_time);
 
+    UpdateLeech();
+
     _lastDamagedTargetGuid = ObjectGuid::Empty;
     if (_lastExtraAttackSpell)
     {
@@ -837,6 +839,10 @@ bool Unit::HasBreakableByDamageCrowdControlAura(Unit const* excludeCasterChannel
     uint32 damageTaken = damage;
     if (attacker)
         damageTaken = damage / victim->GetHealthMultiplierForTarget(attacker);
+
+    // before the scripts, training dummies set the damage they take to 0; overkill damage is not leeched
+    if (attacker && attacker != victim && damagetype != NODAMAGE && damagetype != SELF_DAMAGE)
+        attacker->AddLeechedAmount(damageTaken > victim->GetHealth() ? uint32(victim->GetHealth() * victim->GetHealthMultiplierForTarget(attacker)) : damageDone);
 
     // call script hooks
     {
@@ -6636,6 +6642,9 @@ void Unit::SetCharm(Unit* charm, bool apply)
     // Hook for OnHeal Event
     sScriptMgr->OnHeal(healer, victim, (uint32&)gain);
 
+    if (healer && healer != victim && gain > 0)
+        healer->AddLeechedAmount(gain);
+
     Unit* unit = healer;
     if (healer && healer->GetTypeId() == TYPEID_UNIT && healer->IsTotem())
         unit = healer->GetOwner();
@@ -8914,6 +8923,7 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     float main_speed_mod  = 0.0f;
     float stack_bonus     = 0.0f;
     float non_stack_bonus = 0.0f;
+    float rating_bonus    = 0.0f;                           // Speed (tertiary stat), stacks with everything
     float min_speed       = 0.01f;
     float max_speed       = 100.0f;
 
@@ -8939,6 +8949,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                                            GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_SPEED_NO_CONTROL));
                 stack_bonus     = GetTotalAuraModifier(SPELL_AURA_MOD_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_SPEED_NOT_STACK);
+                if (Player const* player = ToPlayer())
+                    rating_bonus = player->GetRatingBonusValue(CR_SPEED);
             }
             break;
         }
@@ -8958,6 +8970,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
         case MOVE_SWIM:
         {
             main_speed_mod  = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_SWIM_SPEED);
+            if (Player const* player = ToPlayer())
+                rating_bonus = player->GetRatingBonusValue(CR_SPEED);
             break;
         }
         case MOVE_FLIGHT:
@@ -8983,7 +8997,7 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
 
     // now we ready for speed calculation
     float speed = 1.0f;
-    AddPct(speed, main_speed_mod + std::max(non_stack_bonus, stack_bonus));
+    AddPct(speed, main_speed_mod + std::max(non_stack_bonus, stack_bonus) + rating_bonus);
 
     switch (mtype)
     {
@@ -12662,7 +12676,55 @@ int32 Unit::CalculateAOEAvoidance(int32 damage, uint32 schoolMask, bool npcCaste
     if (npcCaster)
         damage = int32(float(damage) * GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_CREATURE_AOE_DAMAGE_AVOIDANCE, schoolMask));
 
+    // Avoidance (tertiary stat)
+    if (Player const* player = ToPlayer())
+        if (float avoidance = player->GetRatingBonusValue(CR_AVOIDANCE))
+            damage = int32(float(damage) * std::max(1.0f - avoidance / 100.0f, 0.0f));
+
     return damage;
+}
+
+float Unit::GetLeechPct() const
+{
+    float leech = GetTotalAuraModifier(SPELL_AURA_MOD_LEECH);
+    if (Player const* player = ToPlayer())
+        leech += player->GetRatingBonusValue(CR_LIFESTEAL);
+    else if (IsPet() || IsGuardian())
+        if (Player const* owner = Object::ToPlayer(GetOwner()))         // they leech for themselves with the rating of their owner
+            leech += owner->GetRatingBonusValue(CR_LIFESTEAL);
+
+    return std::max(leech, 0.0f);
+}
+
+void Unit::AddLeechedAmount(uint32 amount)
+{
+    if (!amount || !IsAlive() || IsFullHealth())
+        return;
+
+    if (float leech = GetLeechPct())
+        m_leechedHealth += CalculatePct(float(amount), leech);
+}
+
+void Unit::UpdateLeech()
+{
+    static constexpr uint32 SPELL_LEECH_HEAL = 143924;
+
+    // hits that land at the same time are combined into one heal
+    if (m_leechedHealth < 1.0f)
+        return;
+
+    if (!IsAlive() || IsFullHealth())
+    {
+        m_leechedHealth = 0.0f;
+        return;
+    }
+
+    int32 heal = int32(m_leechedHealth);
+    m_leechedHealth -= heal;
+    CastSpell(this, SPELL_LEECH_HEAL, CastSpellExtraArgsInit{
+        .TriggerFlags = TRIGGERED_FULL_MASK | TRIGGERED_DONT_REPORT_CAST_ERROR,
+        .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, heal } }
+    });
 }
 
 // Melee based spells can be miss, parry or dodge on this step

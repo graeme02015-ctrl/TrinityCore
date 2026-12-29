@@ -594,6 +594,11 @@ void Player::UpdateHealingDonePercentMod()
         SetUpdateFieldStatValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::ModHealingDonePercent, i), value);
 }
 
+void Player::UpdateLeechPercentage()
+{
+    SetUpdateFieldStatValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::Lifesteal), GetLeechPct());
+}
+
 float const m_diminishing_k[MAX_CLASSES] =
 {
     0.9560f,  // Warrior

@@ -989,6 +989,10 @@ class TC_GAME_API Unit : public WorldObject
 
         int32 CalculateAOEAvoidance(int32 damage, uint32 schoolMask, bool npcCaster) const;
 
+        // Leech: percentage of damage and effective healing done to others that is returned as healing
+        float GetLeechPct() const;
+        void AddLeechedAmount(uint32 amount);
+
         float MeleeSpellMissChance(Unit const* victim, WeaponAttackType attType, SpellInfo const* spellInfo) const override;
         SpellMissInfo MeleeSpellHitResult(Unit* victim, SpellInfo const* spellInfo) const override;
 
@@ -2053,6 +2057,9 @@ class TC_GAME_API Unit : public WorldObject
         uint32 _lastExtraAttackSpell;
         std::unordered_map<ObjectGuid /*guid*/, uint32 /*count*/> extraAttacksTargets;
         ObjectGuid _lastDamagedTargetGuid;
+
+        void UpdateLeech();
+        float m_leechedHealth = 0.0f;                       // waits for the next update, always less than 1 after it
 
         bool m_cleanupDone; // lock made to not add stuff after cleanup before delete
         bool m_duringRemoveFromWorld; // lock made to not add stuff after begining removing from world
