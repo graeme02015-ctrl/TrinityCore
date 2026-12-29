@@ -106,13 +106,18 @@ enum HunterSpells
     SPELL_HUNTER_COBRA_CLEAVE                       = 1299409,
     SPELL_HUNTER_COBRA_FANG                         = 1299389,
     SPELL_HUNTER_COBRA_SHOT                         = 193455,
+    SPELL_HUNTER_COLD_FEET                          = 1268671,
+    SPELL_HUNTER_COLD_FEET_SLOW                     = 1268673,
     SPELL_HUNTER_CONCUSSIVE_SHOT                    = 5116,
     SPELL_HUNTER_CORPSECALLER                       = 1264289,
+    SPELL_HUNTER_DARK_CHAINS                        = 430712,
+    SPELL_HUNTER_DARK_CHAINS_SLOW                   = 442396,
     SPELL_HUNTER_DARK_HOUND_SUMMON                  = 442419,
     SPELL_HUNTER_DARK_MINION_SUMMON                 = 1264345,
     SPELL_HUNTER_DEATHBLOW                          = 378770,
     SPELL_HUNTER_DEATHBLOW_MARKSMANSHIP             = 343248,
     SPELL_HUNTER_DEATH_BRINGER                      = 1302277,
+    SPELL_HUNTER_DEVILSAUR_TRANQUILIZER             = 459991,
     SPELL_HUNTER_DIRE_BEAST_SUMMON                  = 219199,
     SPELL_HUNTER_DIRE_COMMAND                       = 378743,
     SPELL_HUNTER_DIRE_SUMMONS                       = 472352,
@@ -124,6 +129,7 @@ enum HunterSpells
     SPELL_HUNTER_EMERGENCY_SALVE_TALENT             = 459517,
     SPELL_HUNTER_ENTRAPMENT_ROOT                    = 393456,
     SPELL_HUNTER_ENTRAPMENT_TALENT                  = 393344,
+    SPELL_HUNTER_EXHILARATION                       = 109304,
     SPELL_HUNTER_EXHILARATION_PET                   = 128594,
     SPELL_HUNTER_EXHILARATION_R2                    = 231546,
     SPELL_HUNTER_EXPLOSIVE_SHOT                     = 212431,
@@ -136,8 +142,12 @@ enum HunterSpells
     SPELL_HUNTER_FOCUSED_AIM                        = 378767,
     SPELL_HUNTER_FOCUS_FIRE                         = 1277546,
     SPELL_HUNTER_FOCUS_FIRE_BUFF                    = 1277549,
+    SPELL_HUNTER_FREEZING_TRAP_STUN                 = 3355,
     SPELL_HUNTER_FURY_OF_THE_WYVERN                 = 472550,
     SPELL_HUNTER_GREVIOUS_INJURY                    = 1217789,
+    SPELL_HUNTER_GUARDIANS_HIDE_DAMAGE              = 1272097,
+    SPELL_HUNTER_GUTTURAL_ROAR                      = 1258509,
+    SPELL_HUNTER_GUTTURAL_ROAR_STUN                 = 1258508,
     SPELL_HUNTER_HIGH_EXPLOSIVE_TRAP_DAMAGE         = 236777,
     SPELL_HUNTER_HOGSTRIDER                         = 472639,
     SPELL_HUNTER_HOGSTRIDER_BUFF                    = 472640,
@@ -153,6 +163,7 @@ enum HunterSpells
     SPELL_HUNTER_IMPLOSIVE_TRAP_DAMAGE              = 462033,
     SPELL_HUNTER_INTIMIDATION                       = 19577,
     SPELL_HUNTER_INTIMIDATION_MARKSMANSHIP          = 474421,
+    SPELL_HUNTER_INTIMIDATION_STUN                  = 24394,
     SPELL_HUNTER_KILLER_COBRA                       = 199532,
     SPELL_HUNTER_KILL_CLEAVE                        = 378207,
     SPELL_HUNTER_KILL_CLEAVE_DAMAGE                 = 389448,
@@ -162,6 +173,7 @@ enum HunterSpells
     SPELL_HUNTER_KILL_COMMAND_SURVIVAL_DAMAGE       = 259277,
     SPELL_HUNTER_KILL_SHOT                          = 53351,
     SPELL_HUNTER_KINDLING_FLARE                     = 459506,
+    SPELL_HUNTER_KODO_TRANQUILIZER                  = 459983,
     SPELL_HUNTER_LACERATION_DAMAGE                  = 459560,
     SPELL_HUNTER_LACERATION_DRIVER                  = 459555,
     SPELL_HUNTER_LATENT_POISON_DAMAGE               = 378016,
@@ -176,7 +188,9 @@ enum HunterSpells
     SPELL_HUNTER_LUNAR_STORM                        = 1253732,
     SPELL_HUNTER_LUNAR_STORM_DAMAGE                 = 1253733,
     SPELL_HUNTER_MARKSMANSHIP_HUNTER_AURA           = 137016,
+    SPELL_HUNTER_MASTERFUL_CALL                     = 1268705,
     SPELL_HUNTER_MASTERS_CALL_EAGLE                 = 1224810,
+    SPELL_HUNTER_MASTERS_CALL_PET                   = 54216,
     SPELL_HUNTER_MASTERS_CALL_TRIGGERED             = 62305,
     SPELL_HUNTER_MASTER_HANDLER                     = 424558,
     SPELL_HUNTER_MASTER_MARKSMAN                    = 269576,
@@ -244,6 +258,8 @@ enum HunterSpells
     SPELL_HUNTER_SHRAPNEL_BOMB_PERIODIC             = 1253171,
     SPELL_HUNTER_SIC_EM                             = 1253137,
     SPELL_HUNTER_SIC_EM_DAMAGE                      = 1253138,
+    SPELL_HUNTER_SLICKED_SHOES                      = 472719,
+    SPELL_HUNTER_SMOKE_SCREEN                       = 430709,
     SPELL_HUNTER_SOUL_DRINKER                       = 469638,
     SPELL_HUNTER_SPIRIT_BOND                        = 263135,
     SPELL_HUNTER_SPIRIT_BOND_BUFF                   = 459722,
@@ -271,6 +287,7 @@ enum HunterSpells
     SPELL_HUNTER_SUMMON_FENRYR                      = 459735,
     SPELL_HUNTER_SUMMON_HATI                        = 459738,
     SPELL_HUNTER_SURGING_SHOTS_ACTION_BAR_GLOW      = 391561,
+    SPELL_HUNTER_SURVIVAL_OF_THE_FITTEST            = 264735,
     SPELL_HUNTER_T29_2P_MARKSMANSHIP_DAMAGE         = 394371,
     SPELL_HUNTER_T38_2P_BEAST_MASTERY               = 1296631,
     SPELL_HUNTER_T38_4P_BEAST_MASTERY               = 1296632,
@@ -1393,7 +1410,7 @@ struct at_hun_binding_shot : AreaTriggerAI
             for (ObjectGuid const& guid : at->GetInsideUnits())
             {
                 Unit* unit = ObjectAccessor::GetUnit(*at, guid);
-                if (!unit->HasAura(SPELL_HUNTER_BINDING_SHOT_MARKER))
+                if (!unit || !unit->HasAura(SPELL_HUNTER_BINDING_SHOT_MARKER))
                     continue;
 
                 unit->CastSpell(at->GetPosition(), SPELL_HUNTER_BINDING_SHOT_VISUAL, TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR);
@@ -2133,6 +2150,75 @@ class spell_hun_corpsecaller : public AuraScript
     }
 };
 
+// 781 - Disengage
+class spell_hun_dark_chains : public SpellScript
+{
+    static constexpr float SearchRadius = 40.0f;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_HUNTER_DARK_CHAINS, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_HUNTER_DARK_CHAINS_SLOW });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_HUNTER_DARK_CHAINS);
+    }
+
+    // the chain holds the target at the place where it was hit
+    static void CheckDistance(Unit* target, ObjectGuid const& casterGUID, Position const& anchor, float maxDistance)
+    {
+        if (!target->HasAura(SPELL_HUNTER_DARK_CHAINS_SLOW, casterGUID))
+            return;
+
+        if (!target->IsInDist(anchor, maxDistance))
+        {
+            target->RemoveAurasDueToSpell(SPELL_HUNTER_DARK_CHAINS_SLOW, casterGUID);
+            return;
+        }
+
+        target->m_Events.AddEventAtOffset([target, casterGUID, anchor, maxDistance]
+        {
+            CheckDistance(target, casterGUID, anchor, maxDistance);
+        }, 250ms);
+    }
+
+    void HandleBeforeCast() const
+    {
+        Unit* hunter = GetCaster();
+        AuraEffect const* talent = hunter->GetAuraEffect(SPELL_HUNTER_DARK_CHAINS, EFFECT_0);
+        if (!talent || !hunter->IsInCombat())
+            return;
+
+        std::vector<Unit*> targets;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(hunter, hunter, SearchRadius);
+        Trinity::UnitListSearcher searcher(hunter, targets, check);
+        Cell::VisitAllObjects(hunter, searcher, SearchRadius);
+
+        std::erase_if(targets, [&](Unit const* target)
+        {
+            return !target->IsInCombatWith(hunter) || !hunter->IsValidAttackTarget(target) || !hunter->IsWithinLOSInMap(target);
+        });
+
+        if (targets.empty())
+            return;
+
+        Unit* target = *std::ranges::min_element(targets, {}, [&](Unit const* unit) { return hunter->GetDistance(unit); });
+        hunter->CastSpell(target, SPELL_HUNTER_DARK_CHAINS_SLOW, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_GCD | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+
+        CheckDistance(target, hunter->GetGUID(), target->GetPosition(), float(talent->GetAmount()));
+    }
+
+    void Register() override
+    {
+        BeforeCast += SpellCastFn(spell_hun_dark_chains::HandleBeforeCast);
+    }
+};
+
 // 120679 - Dire Beast
 class spell_hun_dire_beast : public AuraScript
 {
@@ -2214,18 +2300,55 @@ class spell_hun_exhilaration : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_HUNTER_EXHILARATION_R2, SPELL_HUNTER_LONE_WOLF });
+        return ValidateSpellInfo({ SPELL_HUNTER_EXHILARATION_R2, SPELL_HUNTER_LONE_WOLF, SPELL_HUNTER_SURVIVAL_OF_THE_FITTEST })
+            && ValidateSpellEffect({ { SPELL_HUNTER_SMOKE_SCREEN, EFFECT_1 }, { SPELL_HUNTER_EXHILARATION_PET, EFFECT_0 } });
+    }
+
+    // activated by Survival of the Fittest with the Smoke Screen talent
+    bool IsFromSmokeScreen() const
+    {
+        SpellInfo const* triggeringSpell = GetTriggeringSpell();
+        return triggeringSpell && triggeringSpell->Id == SPELL_HUNTER_SURVIVAL_OF_THE_FITTEST;
     }
 
     void HandleOnHit()
     {
-        if (GetCaster()->HasAura(SPELL_HUNTER_EXHILARATION_R2) && !GetCaster()->HasAura(SPELL_HUNTER_LONE_WOLF))
-            GetCaster()->CastSpell(nullptr, SPELL_HUNTER_EXHILARATION_PET, true);
+        Unit* hunter = GetCaster();
+        if (!hunter->HasAura(SPELL_HUNTER_EXHILARATION_R2) || hunter->HasAura(SPELL_HUNTER_LONE_WOLF))
+            return;
+
+        CastSpellExtraArgs args(TRIGGERED_FULL_MASK);
+        if (IsFromSmokeScreen())
+            if (AuraEffect const* smokeScreen = hunter->GetAuraEffect(SPELL_HUNTER_SMOKE_SCREEN, EFFECT_1))
+                args.AddSpellBP0(CalculatePct(sSpellMgr->AssertSpellInfo(SPELL_HUNTER_EXHILARATION_PET, DIFFICULTY_NONE)->GetEffect(EFFECT_0).CalcValue(hunter), smokeScreen->GetAmount()));
+
+        hunter->CastSpell(nullptr, SPELL_HUNTER_EXHILARATION_PET, args);
+    }
+
+    void HandleSmokeScreen() const
+    {
+        Unit* hunter = GetCaster();
+        AuraEffect const* smokeScreen = hunter->GetAuraEffect(SPELL_HUNTER_SMOKE_SCREEN, EFFECT_0);
+        if (!smokeScreen || IsFromSmokeScreen())
+            return;
+
+        // never shorten a Survival of the Fittest that is already active
+        int32 duration = smokeScreen->GetAmountAsInt() * IN_MILLISECONDS;
+        if (Aura const* active = hunter->GetAura(SPELL_HUNTER_SURVIVAL_OF_THE_FITTEST))
+            if (active->GetDuration() >= duration)
+                return;
+
+        hunter->CastSpell(hunter, SPELL_HUNTER_SURVIVAL_OF_THE_FITTEST, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_FULL_MASK,
+            .TriggeringSpell = GetSpell(),
+            .SpellValueOverrides = { { SPELLVALUE_DURATION, duration } }
+        });
     }
 
     void Register() override
     {
         OnHit += SpellHitFn(spell_hun_exhilaration::HandleOnHit);
+        AfterCast += SpellCastFn(spell_hun_exhilaration::HandleSmokeScreen);
     }
 };
 
@@ -2423,6 +2546,47 @@ struct at_hun_flare : public AreaTriggerAI
     }
 };
 
+// 3355 - Freezing Trap
+class spell_hun_freezing_trap_stun : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_COLD_FEET, SPELL_HUNTER_COLD_FEET_SLOW });
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        if (GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_DEATH)
+            return;
+
+        Unit* hunter = GetCaster();
+        if (hunter && hunter->HasAura(SPELL_HUNTER_COLD_FEET))
+            hunter->CastSpell(GetTarget(), SPELL_HUNTER_COLD_FEET_SLOW, TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR);
+    }
+
+    void Register() override
+    {
+        AfterEffectRemove += AuraEffectRemoveFn(spell_hun_freezing_trap_stun::HandleRemove, EFFECT_0, SPELL_AURA_MOD_STUN, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 187651 - Freezing Trap
+// 4424 - AreatriggerId
+struct areatrigger_hun_freezing_trap : AreaTriggerAI
+{
+    using AreaTriggerAI::AreaTriggerAI;
+
+    void OnUnitEnter(Unit* unit) override
+    {
+        Unit* caster = at->GetCaster();
+        if (!caster || !caster->IsValidAttackTarget(unit))
+            return;
+
+        caster->CastSpell(unit, SPELL_HUNTER_FREEZING_TRAP_STUN, TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR);
+        at->Remove();
+    }
+};
+
 // 459550 - Go for the Throat
 class spell_hun_go_for_the_throat : public AuraScript
 {
@@ -2447,6 +2611,48 @@ class spell_hun_go_for_the_throat : public AuraScript
     {
         DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_hun_go_for_the_throat::CalcAmount, EFFECT_0, SPELL_AURA_ADD_PCT_MODIFIER);
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_hun_go_for_the_throat::UpdatePeriodic, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+// 1272094 - Guardian's Hide
+class spell_hun_guardians_hide : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_GUARDIANS_HIDE_DAMAGE });
+    }
+
+    static bool CheckProc(AuraScript const&, ProcEventInfo const& eventInfo)
+    {
+        return eventInfo.GetDamageInfo() && eventInfo.GetDamageInfo()->GetDamage() > 0;
+    }
+
+    void HandleProc(AuraEffect const* aurEff, ProcEventInfo const& eventInfo) const
+    {
+        Unit* hunter = GetTarget();
+        Guardian* pet = Hunter::GetCalledPet(hunter);
+        AuraEffect const* mitigation = GetEffect(EFFECT_0);
+        if (!pet || !pet->IsAlive() || !mitigation || mitigation->GetAmount() >= 0)
+            return;
+
+        // the damage already went through the reduction, get the part that was taken away
+        SpellEffectValue reduction = std::min<SpellEffectValue>(-mitigation->GetAmount(), 99);
+        SpellEffectValue mitigated = eventInfo.GetDamageInfo()->GetDamage() * reduction / (100 - reduction);
+        SpellEffectValue damage = CalculatePct(mitigated, aurEff->GetAmount());
+        if (damage < 1)
+            return;
+
+        hunter->CastSpell(pet, SPELL_HUNTER_GUARDIANS_HIDE_DAMAGE, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_FULL_MASK,
+            .TriggeringAura = aurEff,
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, damage } }
+        });
+    }
+
+    void Register() override
+    {
+        DoCheckProc += AuraCheckProcFn(spell_hun_guardians_hide::CheckProc);
+        OnEffectProc += AuraEffectProcFn(spell_hun_guardians_hide::HandleProc, EFFECT_1, SPELL_AURA_DUMMY);
     }
 };
 
@@ -2639,6 +2845,59 @@ struct areatrigger_hun_implosive_trap : AreaTriggerAI
                 at->Remove();
             }
         }
+    }
+};
+
+// 19577 - Intimidation
+// 474421 - Intimidation (Marksmanship)
+class spell_hun_intimidation : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_HUNTER_INTIMIDATION_STUN, SPELL_HUNTER_GUTTURAL_ROAR, SPELL_HUNTER_GUTTURAL_ROAR_STUN });
+    }
+
+    SpellCastResult CheckPet() const
+    {
+        // Marksmanship uses the Spotting Eagle
+        if (GetSpellInfo()->Id == SPELL_HUNTER_INTIMIDATION && !Hunter::GetCalledPet(GetCaster()))
+            return SPELL_FAILED_NO_PET;
+
+        return SPELL_CAST_OK;
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/) const
+    {
+        CastSpellExtraArgs const args(CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_GCD | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell()
+        });
+
+        GetCaster()->CastSpell(GetHitUnit(), SPELL_HUNTER_INTIMIDATION_STUN, args);
+
+        if (GetCaster()->HasAura(SPELL_HUNTER_GUTTURAL_ROAR))
+            GetCaster()->CastSpell(GetHitUnit(), SPELL_HUNTER_GUTTURAL_ROAR_STUN, args);
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(spell_hun_intimidation::CheckPet);
+        OnEffectHitTarget += SpellEffectFn(spell_hun_intimidation::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 1258508 - Intimidation (Guttural Roar)
+class spell_hun_intimidation_guttural_roar : public SpellScript
+{
+    // the main target already has the longer stun
+    void FilterTargets(std::list<WorldObject*>& targets) const
+    {
+        targets.remove(GetExplTargetWorldObject());
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_hun_intimidation_guttural_roar::FilterTargets, EFFECT_0, TARGET_UNIT_DEST_AREA_ENEMY);
     }
 };
 
@@ -3063,6 +3322,48 @@ class spell_hun_lock_and_load_buff : public AuraScript
     }
 };
 
+// 378934 - Lunge
+class spell_hun_lunge : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_3 } });
+    }
+
+    void CalcAgility(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& canBeRecalculated)
+    {
+        // changes with the weapons
+        canBeRecalculated = true;
+
+        Player const* player = GetUnitOwner()->ToPlayer();
+        _dualWielding = player && player->haveOffhandWeapon();
+        if (_dualWielding)
+            amount += GetEffectInfo(EFFECT_2).CalcValue(GetCaster());
+    }
+
+    static void CalcPeriodic(AuraScript const&, AuraEffect const* /*aurEff*/, bool& isPeriodic, int32& amplitude)
+    {
+        isPeriodic = true;
+        amplitude = 1 * IN_MILLISECONDS;
+    }
+
+    void HandleWeaponChange(AuraEffect* /*aurEff*/) const
+    {
+        Player const* player = GetUnitOwner()->ToPlayer();
+        if (player && player->haveOffhandWeapon() != _dualWielding)
+            GetEffect(EFFECT_3)->RecalculateAmount();
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_hun_lunge::CalcAgility, EFFECT_3, SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE);
+        DoEffectCalcPeriodic += AuraEffectCalcPeriodicFn(spell_hun_lunge::CalcPeriodic, EFFECT_2, SPELL_AURA_DUMMY);
+        OnEffectUpdatePeriodic += AuraEffectUpdatePeriodicFn(spell_hun_lunge::HandleWeaponChange, EFFECT_2, SPELL_AURA_DUMMY);
+    }
+
+    bool _dualWielding = false;
+};
+
 // 1217788 - Manhunter
 class spell_hun_manhunter : public AuraScript
 {
@@ -3187,12 +3488,14 @@ class spell_hun_masters_call_eagle : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_HUNTER_MASTERS_CALL_EAGLE });
+        return ValidateSpellInfo({ SPELL_HUNTER_MASTERS_CALL_EAGLE, SPELL_HUNTER_MASTERS_CALL_PET, SPELL_HUNTER_MASTERFUL_CALL });
     }
 
     void HandleDummy(SpellEffIndex /*effIndex*/) const
     {
-        GetCaster()->CastSpell(GetHitUnit(), SPELL_HUNTER_MASTERS_CALL_EAGLE, CastSpellExtraArgsInit{
+        // the eagle's own version has no movement speed effect, Masterful Call needs the one of the pets
+        uint32 spellId = GetCaster()->HasAura(SPELL_HUNTER_MASTERFUL_CALL) ? SPELL_HUNTER_MASTERS_CALL_PET : SPELL_HUNTER_MASTERS_CALL_EAGLE;
+        GetCaster()->CastSpell(GetHitUnit(), spellId, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
         });
@@ -3565,7 +3868,8 @@ class spell_hun_posthaste : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
-        return ValidateSpellInfo({ SPELL_HUNTER_POSTHASTE_TALENT, SPELL_HUNTER_POSTHASTE_INCREASE_SPEED });
+        return ValidateSpellInfo({ SPELL_HUNTER_POSTHASTE_TALENT, SPELL_HUNTER_POSTHASTE_INCREASE_SPEED })
+            && ValidateSpellEffect({ { SPELL_HUNTER_SLICKED_SHOES, EFFECT_0 } });
     }
 
     bool Load() override
@@ -3575,7 +3879,13 @@ class spell_hun_posthaste : public SpellScript
 
     void HandleAfterCast() const
     {
+        bool const wasImpaired = GetCaster()->HasAuraWithMechanic((UI64LIT(1) << MECHANIC_SNARE) | (UI64LIT(1) << MECHANIC_ROOT));
         GetCaster()->RemoveMovementImpairingAuras(true);
+
+        if (AuraEffect const* slickedShoes = GetCaster()->GetAuraEffect(SPELL_HUNTER_SLICKED_SHOES, EFFECT_0))
+            if (wasImpaired && !GetCaster()->HasAuraWithMechanic((UI64LIT(1) << MECHANIC_SNARE) | (UI64LIT(1) << MECHANIC_ROOT)))
+                GetCaster()->GetSpellHistory()->ModifyCooldown(GetSpellInfo(), -Milliseconds(slickedShoes->GetAmountAsInt()));
+
         GetCaster()->CastSpell(GetCaster(), SPELL_HUNTER_POSTHASTE_INCREASE_SPEED, CastSpellExtraArgsInit{
             .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
             .TriggeringSpell = GetSpell()
@@ -4426,6 +4736,35 @@ class spell_hun_surging_shots : public AuraScript
     }
 };
 
+// 264735 - Survival of the Fittest
+class spell_hun_survival_of_the_fittest : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_HUNTER_SMOKE_SCREEN, EFFECT_1 }, { SPELL_HUNTER_EXHILARATION, EFFECT_0 } });
+    }
+
+    void HandleSmokeScreen() const
+    {
+        Unit* hunter = GetCaster();
+        AuraEffect const* smokeScreen = hunter->GetAuraEffect(SPELL_HUNTER_SMOKE_SCREEN, EFFECT_1);
+        if (!smokeScreen || GetTriggeringSpell())
+            return;
+
+        SpellEffectValue heal = CalculatePct(sSpellMgr->AssertSpellInfo(SPELL_HUNTER_EXHILARATION, DIFFICULTY_NONE)->GetEffect(EFFECT_0).CalcValue(hunter), smokeScreen->GetAmount());
+        hunter->CastSpell(hunter, SPELL_HUNTER_EXHILARATION, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_IGNORE_GCD | TRIGGERED_IGNORE_SPELL_AND_CATEGORY_CD | TRIGGERED_IGNORE_POWER_COST | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell(),
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, heal } }
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_hun_survival_of_the_fittest::HandleSmokeScreen);
+    }
+};
+
 // 394366 - Find The Mark
 class spell_hun_t29_2p_marksmanship_bonus : public AuraScript
 {
@@ -4826,6 +5165,84 @@ class spell_hun_trailblazer : public AuraScript
         OnEffectProc += AuraEffectProcFn(spell_hun_trailblazer::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
         AfterEffectRemove += AuraEffectRemoveFn(spell_hun_trailblazer::HandleOnRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
     }
+};
+
+// 19801 - Tranquilizing Shot
+class spell_hun_tranquilizing_shot : public SpellScript
+{
+    static constexpr float KodoRadius = 10.0f;
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_HUNTER_DEVILSAUR_TRANQUILIZER, EFFECT_0 }, { SPELL_HUNTER_KODO_TRANQUILIZER, EFFECT_2 } });
+    }
+
+    void HandleEnrageDispel(SpellEffIndex /*effIndex*/)
+    {
+        _enrageDispelled = true;
+    }
+
+    void HandleMagicDispel(SpellEffIndex /*effIndex*/)
+    {
+        _magicDispelled = true;
+    }
+
+    void HandleAfterHit() const
+    {
+        Unit* hunter = GetCaster();
+        Unit* mainTarget = GetHitUnit();
+
+        if (AuraEffect const* devilsaur = hunter->GetAuraEffect(SPELL_HUNTER_DEVILSAUR_TRANQUILIZER, EFFECT_0))
+            if (_enrageDispelled && !_magicDispelled)
+                hunter->GetSpellHistory()->ModifyCooldown(GetSpellInfo(), -Seconds(devilsaur->GetAmountAsInt()));
+
+        AuraEffect const* kodo = hunter->GetAuraEffect(SPELL_HUNTER_KODO_TRANQUILIZER, EFFECT_0);
+        AuraEffect const* kodoTargets = hunter->GetAuraEffect(SPELL_HUNTER_KODO_TRANQUILIZER, EFFECT_2);
+        if (!kodo || !kodoTargets)
+            return;
+
+        std::vector<Unit*> targets;
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(mainTarget, hunter, KodoRadius);
+        Trinity::UnitListSearcher searcher(mainTarget, targets, check);
+        Cell::VisitAllObjects(mainTarget, searcher, KodoRadius);
+
+        int32 remainingTargets = kodoTargets->GetAmountAsInt();
+        for (Unit* target : targets)
+        {
+            if (remainingTargets <= 0)
+                break;
+
+            // enemies that are not fighting the hunter are left alone
+            if (target == mainTarget || !target->IsInCombatWith(hunter) || !hunter->IsValidAttackTarget(target))
+                continue;
+
+            DispelChargesList dispelList;
+            target->GetDispellableAuraList(hunter, SpellInfo::GetDispelMask(DISPEL_MAGIC), dispelList);
+            if (dispelList.empty())
+                continue;
+
+            for (int32 i = 0; i < kodo->GetAmountAsInt() && !dispelList.empty(); ++i)
+            {
+                auto itr = dispelList.begin() + urand(0, dispelList.size() - 1);
+                Aura const* aura = itr->GetAura();
+                target->RemoveAurasDueToSpellByDispel(aura->GetId(), GetSpellInfo()->Id, aura->GetCasterGUID(), hunter,
+                    aura->GetSpellInfo()->HasAttribute(SPELL_ATTR1_DISPEL_ALL_STACKS) ? itr->GetDispelCharges() : 1);
+                dispelList.erase(itr);
+            }
+
+            --remainingTargets;
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectSuccessfulDispel += SpellEffectFn(spell_hun_tranquilizing_shot::HandleEnrageDispel, EFFECT_0, SPELL_EFFECT_DISPEL);
+        OnEffectSuccessfulDispel += SpellEffectFn(spell_hun_tranquilizing_shot::HandleMagicDispel, EFFECT_1, SPELL_EFFECT_DISPEL);
+        AfterHit += SpellHitFn(spell_hun_tranquilizing_shot::HandleAfterHit);
+    }
+
+    bool _enrageDispelled = false;
+    bool _magicDispelled = false;
 };
 
 // 288613 - Trueshot
@@ -5512,6 +5929,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_cobra_shot);
     RegisterSpellScript(spell_hun_concussive_shot);
     RegisterSpellScript(spell_hun_corpsecaller);
+    RegisterSpellScript(spell_hun_dark_chains);
     RegisterSpellScript(spell_hun_dire_beast);
     RegisterSpellScript(spell_hun_disruptive_rounds);
     RegisterSpellScript(spell_hun_emergency_salve);
@@ -5521,12 +5939,17 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_fetch);
     RegisterSpellScript(spell_hun_flare);
     RegisterAreaTriggerAI(at_hun_flare);
+    RegisterAreaTriggerAI(areatrigger_hun_freezing_trap);
+    RegisterSpellScript(spell_hun_freezing_trap_stun);
     RegisterSpellScript(spell_hun_go_for_the_throat);
+    RegisterSpellScript(spell_hun_guardians_hide);
     RegisterAreaTriggerAI(areatrigger_hun_high_explosive_trap);
     RegisterSpellScript(spell_hun_howl_of_the_pack_leader);
     RegisterSpellScript(spell_hun_howl_of_the_pack_leader_beast);
     RegisterSpellScript(spell_hun_howl_of_the_pack_leader_cooldown);
     RegisterAreaTriggerAI(areatrigger_hun_implosive_trap);
+    RegisterSpellScript(spell_hun_intimidation);
+    RegisterSpellScript(spell_hun_intimidation_guttural_roar);
     RegisterSpellScript(spell_hun_kill_command);
     RegisterSpellScript(spell_hun_kill_command_damage);
     RegisterSpellScript(spell_hun_kill_command_dire_beast);
@@ -5540,6 +5963,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_latent_poison_injectors_trigger);
     RegisterSpellScript(spell_hun_lock_and_load);
     RegisterSpellScript(spell_hun_lock_and_load_buff);
+    RegisterSpellScript(spell_hun_lunge);
     RegisterSpellScript(spell_hun_manhunter);
     RegisterSpellScript(spell_hun_master_marksman);
     RegisterSpellScript(spell_hun_masters_call);
@@ -5580,6 +6004,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_streamline);
     RegisterSpellScript(spell_hun_strike_as_one);
     RegisterSpellScript(spell_hun_surging_shots);
+    RegisterSpellScript(spell_hun_survival_of_the_fittest);
     RegisterSpellScript(spell_hun_t29_2p_marksmanship_bonus);
     RegisterSpellScript(spell_hun_t9_4p_bonus);
     RegisterSpellScript(spell_hun_takedown);
@@ -5591,6 +6016,7 @@ void AddSC_hunter_spell_scripts()
     RegisterSpellScript(spell_hun_tensile_bowstring);
     RegisterSpellScript(spell_hun_tip_of_the_spear_consumption);
     RegisterSpellScript(spell_hun_trailblazer);
+    RegisterSpellScript(spell_hun_tranquilizing_shot);
     RegisterSpellScript(spell_hun_trueshot);
     RegisterSpellScript(spell_hun_unnatural_causes);
     RegisterSpellScript(spell_hun_unnatural_causes_debuff);

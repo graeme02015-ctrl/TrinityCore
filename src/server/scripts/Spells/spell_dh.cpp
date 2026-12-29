@@ -56,6 +56,8 @@ enum DemonHunterSpells
     SPELL_DH_BLADE_WARD                            = 442715,
     SPELL_DH_BLUR                                  = 212800,
     SPELL_DH_BLUR_TRIGGER                          = 198589,
+    SPELL_DH_BURNING_WOUND_DEBUFF                  = 391191,
+    SPELL_DH_BURNING_WOUND_TALENT                  = 391189,
     SPELL_DH_BURN_IT_OUT_TALENT                    = 1266316,
     SPELL_DH_BURN_IT_OUT_DISPEL                    = 1266618,
     SPELL_DH_BURNING_ALIVE                         = 207739,
@@ -95,6 +97,8 @@ enum DemonHunterSpells
     SPELL_DH_DARKNESS_ABSORB                       = 209426,
     SPELL_DH_DEATH_SWEEP_DAMAGE                    = 210153,
     SPELL_DH_DEATH_SWEEP_FINAL_DAMAGE              = 210155,
+    SPELL_DH_DEFLECTING_DANCE_ABSORB               = 427901,
+    SPELL_DH_DEFLECTING_DANCE_TALENT               = 427776,
     SPELL_DH_DEFLECTING_SPIKES                     = 321028,
     SPELL_DH_DEMON_BLADES_DMG                      = 203796,
     SPELL_DH_DEMON_SPIKES                          = 203819,
@@ -149,12 +153,15 @@ enum DemonHunterSpells
     SPELL_DH_FIERY_BRAND_RANK_2                    = 320962,
     SPELL_DH_FIERY_BRAND_DEBUFF_RANK_1             = 207744,
     SPELL_DH_FIERY_BRAND_DEBUFF_RANK_2             = 207771,
+    SPELL_DH_FINAL_BREATH_TALENT                   = 1266500,
     SPELL_DH_FIRST_BLOOD                           = 206416,
     SPELL_DH_FIRST_BLOOD_BLADE_DANCE               = 391374,
     SPELL_DH_FIRST_BLOOD_BLADE_DANCE_FINAL         = 391378,
     SPELL_DH_FIRST_BLOOD_DEATH_SWEEP               = 393055,
     SPELL_DH_FIRST_BLOOD_DEATH_SWEEP_FINAL         = 393054,
+    SPELL_DH_FIRST_IN_LAST_OUT_TALENT              = 1266497,
     SPELL_DH_FLAME_CRASH                           = 227322,
+    SPELL_DH_FOCUSED_IRE_TALENT                    = 1266296,
     SPELL_DH_FOCUSED_RAY                           = 1240203,
     SPELL_DH_FRAILTY                               = 224509,
     SPELL_DH_FURIOUS_GAZE                          = 343311,
@@ -189,6 +196,7 @@ enum DemonHunterSpells
     SPELL_DH_JAGGED_SPIKES_DMG                     = 208790,
     SPELL_DH_JAGGED_SPIKES_PROC                    = 208796,
     SPELL_DH_MANA_RIFT_DMG_POWER_BURN              = 235904,
+    SPELL_DH_ISOLATED_PREY_STUN                    = 388113,
     SPELL_DH_METAMORPHOSIS                         = 191428,
     SPELL_DH_METAMORPHOSIS_DEVOURER_TRANSFORM      = 1217607,
     SPELL_DH_METAMORPHOSIS_DUMMY                   = 191427,
@@ -309,6 +317,7 @@ enum DemonHunterSpells
     SPELL_DH_VOIDRUSH_TALENT                       = 1272422,
     SPELL_DH_VOIDSTEP                              = 1223157,
     SPELL_DH_VOID_METAMORPHOSIS_BUFF               = 1217607,
+    SPELL_DH_VOID_NOVA                             = 1234195,
     SPELL_DH_VOID_RAY_DAMAGE                       = 1213649,
     SPELL_DH_VOID_RAY_DAMAGE_METAMORPHOSIS         = 1214595,
     SPELL_DH_WASTE_NOT_TALENT                      = 1223918,
@@ -763,6 +772,73 @@ class spell_dh_burning_hatred : public SpellScript
     }
 };
 
+// 391191 - Burning Wound
+class spell_dh_burning_wound : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_BURNING_WOUND_TALENT, EFFECT_1 } });
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const;
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_dh_burning_wound::HandleApply, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
+// 391189 - Burning Wound
+class spell_dh_burning_wound_talent : public AuraScript
+{
+public:
+    // may be active on a limited number of targets, the one that runs out first makes room for the new one
+    void AddTarget(Unit* newTarget)
+    {
+        Unit* caster = GetUnitOwner();
+        std::erase(_targets, newTarget->GetGUID());
+        std::erase_if(_targets, [caster](ObjectGuid const& guid)
+        {
+            Unit const* target = ObjectAccessor::GetUnit(*caster, guid);
+            return !target || !target->HasAura(SPELL_DH_BURNING_WOUND_DEBUFF, caster->GetGUID());
+        });
+
+        std::size_t maxTargets = std::max(GetEffect(EFFECT_1)->GetAmountAsInt(), 1);
+        while (_targets.size() >= maxTargets)
+        {
+            auto shortest = std::ranges::min_element(_targets, {}, [caster](ObjectGuid const& guid)
+            {
+                return ObjectAccessor::GetUnit(*caster, guid)->GetAura(SPELL_DH_BURNING_WOUND_DEBUFF, caster->GetGUID())->GetDuration();
+            });
+            ObjectAccessor::GetUnit(*caster, *shortest)->RemoveAurasDueToSpell(SPELL_DH_BURNING_WOUND_DEBUFF, caster->GetGUID());
+            _targets.erase(shortest);
+        }
+
+        _targets.push_back(newTarget->GetGUID());
+    }
+
+private:
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } })
+            && ValidateSpellInfo({ SPELL_DH_BURNING_WOUND_DEBUFF });
+    }
+
+    void Register() override
+    {
+    }
+
+    std::vector<ObjectGuid> _targets;
+};
+
+void spell_dh_burning_wound::HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+{
+    if (Unit* caster = GetCaster())
+        if (Aura* talent = caster->GetAura(SPELL_DH_BURNING_WOUND_TALENT))
+            if (spell_dh_burning_wound_talent* script = talent->GetScript<spell_dh_burning_wound_talent>())
+                script->AddTarget(GetTarget());
+}
+
 // Called by 203819 - Demon Spikes
 class spell_dh_calcified_spikes : public AuraScript
 {
@@ -854,6 +930,53 @@ class spell_dh_chaos_brand_debuff : public AuraScript
     void Register() override
     {
         OnEnterLeaveCombat += AuraEnterLeaveCombatFn(spell_dh_chaos_brand_debuff::HandleEnterLeaveCombat);
+    }
+};
+
+// 179057 - Chaos Nova
+// 1234195 - Void Nova
+class spell_dh_chaos_nova : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_FOCUSED_IRE_TALENT, EFFECT_0 }, { SPELL_DH_ISOLATED_PREY_STUN, EFFECT_0 } });
+    }
+
+    bool IsPrimaryTarget(Unit const* target) const
+    {
+        if (Unit const* explicitTarget = GetExplTargetUnit())
+            if (GetSpellInfo()->Id == SPELL_DH_VOID_NOVA)
+                return target == explicitTarget;
+
+        return target->GetGUID() == GetCaster()->GetTarget();
+    }
+
+    void HandleStunDuration() const
+    {
+        Aura* stun = GetHitAura();
+        if (!stun)
+            return;
+
+        int32 bonus = 0;
+        if (AuraEffect const* focusedIre = GetCaster()->GetAuraEffect(SPELL_DH_FOCUSED_IRE_TALENT, EFFECT_0))
+            if (IsPrimaryTarget(GetHitUnit()))
+                bonus += focusedIre->GetAmountAsInt();
+
+        if (GetSpellInfo()->Id == SPELL_DH_CHAOS_NOVA)
+            if (AuraEffect const* isolatedPrey = GetCaster()->GetAuraEffect(SPELL_DH_ISOLATED_PREY_STUN, EFFECT_0))
+                if (GetUnitTargetCountForEffect(EFFECT_0) == 1)
+                    bonus += isolatedPrey->GetAmountAsInt();
+
+        if (!bonus)
+            return;
+
+        stun->SetMaxDuration(stun->GetMaxDuration() + bonus);
+        stun->SetDuration(stun->GetDuration() + bonus);
+    }
+
+    void Register() override
+    {
+        AfterHit += SpellHitFn(spell_dh_chaos_nova::HandleStunDuration);
     }
 };
 
@@ -1453,6 +1576,36 @@ class spell_dh_deflecting_spikes : public SpellScript
     void Register() override
     {
         OnObjectTargetSelect += SpellObjectTargetSelectFn(spell_dh_deflecting_spikes::HandleParryChance, EFFECT_0, TARGET_UNIT_CASTER);
+    }
+};
+
+// Called by 188499 - Blade Dance and 210152 - Death Sweep
+class spell_dh_deflecting_dance : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_DEFLECTING_DANCE_TALENT, EFFECT_0 } })
+            && ValidateSpellInfo({ SPELL_DH_DEFLECTING_DANCE_ABSORB });
+    }
+
+    void HandleAfterCast() const
+    {
+        Unit* caster = GetCaster();
+        AuraEffect const* talent = caster->GetAuraEffect(SPELL_DH_DEFLECTING_DANCE_TALENT, EFFECT_0);
+        if (!talent)
+            return;
+
+        SpellEffectValue absorb = CalculatePct(SpellEffectValue(caster->GetMaxHealth()), talent->GetAmount());
+        caster->CastSpell(caster, SPELL_DH_DEFLECTING_DANCE_ABSORB, CastSpellExtraArgsInit{
+            .TriggerFlags = TRIGGERED_IGNORE_CAST_IN_PROGRESS | TRIGGERED_DONT_REPORT_CAST_ERROR,
+            .TriggeringSpell = GetSpell(),
+            .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, absorb } }
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_deflecting_dance::HandleAfterCast);
     }
 };
 
@@ -2115,6 +2268,72 @@ class spell_dh_fiery_brand : public SpellScript
     void Register() override
     {
         OnEffectHitTarget += SpellEffectFn(spell_dh_fiery_brand::HandleDamage, EFFECT_1, SPELL_EFFECT_SCHOOL_DAMAGE);
+    }
+};
+
+// 1266500 - Final Breath (attached to 198030, 1287949 - Eye Beam, 212105 - Fel Devastation and 1213649, 1214595 - Void Ray)
+class spell_dh_final_breath : public SpellScript
+{
+    static constexpr std::array<uint32, 4> Channels = { SPELL_DH_EYE_BEAM, 452497 /*Abyssal Gaze*/, SPELL_DH_FEL_DEVASTATION, 473728 /*Void Ray*/ };
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_FINAL_BREATH_TALENT, EFFECT_0 } });
+    }
+
+    bool Load() override
+    {
+        Unit const* caster = GetCaster();
+        if (!caster->HasAura(SPELL_DH_FINAL_BREATH_TALENT))
+            return false;
+
+        // the damage spell is created by the tick of the channel
+        return std::ranges::any_of(Channels, [caster](uint32 channel)
+        {
+            AuraEffect const* periodic = caster->GetAuraEffect(channel, EFFECT_0, caster->GetGUID());
+            return periodic && periodic->GetTotalTicks() > 0 && periodic->GetTickNumber() >= periodic->GetTotalTicks();
+        });
+    }
+
+    void HandleDamage(SpellEffectInfo const& /*effectInfo*/, Unit const* /*victim*/, int32 const& /*damage*/, int32 const& /*flatMod*/, float& pctMod) const
+    {
+        if (AuraEffect const* finalBreath = GetCaster()->GetAuraEffect(SPELL_DH_FINAL_BREATH_TALENT, EFFECT_0))
+            AddPct(pctMod, finalBreath->GetAmount());
+    }
+
+    void Register() override
+    {
+        CalcDamage += SpellCalcDamageFn(spell_dh_final_breath::HandleDamage);
+    }
+};
+
+// 1266619 - First In, Last Out
+class spell_dh_first_in_last_out : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_DH_FIRST_IN_LAST_OUT_TALENT, EFFECT_0 } });
+    }
+
+    void CalculateAbsorb(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& canBeRecalculated) const
+    {
+        canBeRecalculated = false;
+        if (AuraEffect const* talent = GetUnitOwner()->GetAuraEffect(SPELL_DH_FIRST_IN_LAST_OUT_TALENT, EFFECT_0))
+            amount = CalculatePct(SpellEffectValue(GetUnitOwner()->GetMaxHealth()), talent->GetAmount());
+    }
+
+    // the shield is gone at the end of its duration
+    void HandleDecay(AuraEffect const* aurEff) const
+    {
+        AuraEffect* absorb = GetEffect(EFFECT_0);
+        uint32 remainingTicks = aurEff->GetTotalTicks() - std::min(aurEff->GetTickNumber(), aurEff->GetTotalTicks()) + 1;
+        absorb->ChangeAmount(absorb->GetAmount() * (remainingTicks - 1) / remainingTicks);
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_dh_first_in_last_out::CalculateAbsorb, EFFECT_0, SPELL_AURA_SCHOOL_ABSORB);
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_dh_first_in_last_out::HandleDecay, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
     }
 };
 
@@ -3932,6 +4151,9 @@ enum DemonHunterDevourerSpells
     SPELL_DH_DEVOURER_CONSUME_SOUL_ENERGIZE        = 1223628,
     SPELL_DH_DEVOURER_REAP                         = 1226019,
     SPELL_DH_DEVOUR_ENERGIZE                       = 1288123,
+    SPELL_DH_GRIM_FOCUS_TALENT                     = 1260008,
+    SPELL_DH_PIERCE_THE_VEIL                       = 1245483,
+    SPELL_DH_VOIDRUSH_BUFF                         = 1272778,
     SPELL_DH_VOID_METAMORPHOSIS_TALENT             = 471306,
     SPELL_DH_VOID_METAMORPHOSIS_STACKS             = 1225789,
     SPELL_DH_VOID_METAMORPHOSIS_CAST               = 1217605,
@@ -3974,14 +4196,23 @@ namespace DevourerSouls
             });
     }
 
-    // At 50 stacks the server grants 1213809, which enables the Void Metamorphosis button
+    // 50 Soul Fragments, 35 with Soul Glutton (1247534 lowers the maximum stacks)
+    int32 GetVoidMetamorphosisCost(Unit const* unit)
+    {
+        SpellInfo const* stacksInfo = sSpellMgr->AssertSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, DIFFICULTY_NONE);
+        int32 maxStacks = stacksInfo->StackAmount;
+        if (Player* modOwner = unit->GetSpellModOwner())
+            modOwner->ApplySpellMod(stacksInfo, SpellModOp::MaxAuraStacks, maxStacks);
+        return std::max(maxStacks, 1);
+    }
+
+    // At the maximum number of stacks the server grants 1213809, which enables the Void Metamorphosis button
     void UpdateVoidMetamorphosisReady(Unit* unit)
     {
-        SpellInfo const* stacksInfo = sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, DIFFICULTY_NONE);
-        if (!stacksInfo || !sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE))
+        if (!sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, DIFFICULTY_NONE) || !sSpellMgr->GetSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_READY, DIFFICULTY_NONE))
             return;
 
-        if (GetStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS) >= stacksInfo->StackAmount)
+        if (GetStacks(unit, SPELL_DH_VOID_METAMORPHOSIS_STACKS) >= GetVoidMetamorphosisCost(unit))
         {
             if (!unit->HasAura(SPELL_DH_VOID_METAMORPHOSIS_READY))
                 unit->CastSpell(unit, SPELL_DH_VOID_METAMORPHOSIS_READY, TriggerFlags);
@@ -4285,7 +4516,7 @@ class spell_dh_devourer_soul_consumed : public SpellScript
     }
 };
 
-// 1217605 - Void Metamorphosis (needs 50 consumed Soul Fragments)
+// 1217605 - Void Metamorphosis (needs 50 consumed Soul Fragments, 35 with Soul Glutton)
 class spell_dh_void_metamorphosis : public SpellScript
 {
     bool Validate(SpellInfo const* /*spellInfo*/) override
@@ -4299,8 +4530,7 @@ class spell_dh_void_metamorphosis : public SpellScript
         if (GetSpell()->IsTriggered() || !caster->HasAura(SPELL_DH_VOID_METAMORPHOSIS_TALENT))
             return SPELL_CAST_OK;
 
-        SpellInfo const* stacksInfo = sSpellMgr->AssertSpellInfo(SPELL_DH_VOID_METAMORPHOSIS_STACKS, GetCastDifficulty());
-        if (DevourerSouls::GetStacks(caster, SPELL_DH_VOID_METAMORPHOSIS_STACKS) < stacksInfo->StackAmount)
+        if (DevourerSouls::GetStacks(caster, SPELL_DH_VOID_METAMORPHOSIS_STACKS) < DevourerSouls::GetVoidMetamorphosisCost(caster))
             return SPELL_FAILED_NOT_READY;
 
         return SPELL_CAST_OK;
@@ -4362,15 +4592,24 @@ private:
 
     static bool IsDrainReduced(Unit const* target)
     {
-        return !target->IsInCombat() || IsUsingVoidRayOrCollapsingStar(target);
+        return !target->IsInCombat() || IsUsingVoidRayOrCollapsingStar(target)
+            || target->HasAura(SPELL_DH_VOIDRUSH_BUFF)
+            || (target->HasAura(SPELL_DH_GRIM_FOCUS_TALENT) && target->HasUnitState(UNIT_STATE_CONTROLLED));
+    }
+
+    // Soul Glutton lowers effect 3 of the Void Metamorphosis talent from 100 to 75, the drain is divided by it
+    static double GetDrainMultiplier(Unit const* target)
+    {
+        AuraEffect const* interval = target->GetAuraEffect(SPELL_DH_VOID_METAMORPHOSIS_TALENT, EFFECT_3);
+        return interval && interval->GetAmount() > 0 ? 100.0 / interval->GetAmount() : 1.0;
     }
 
     // Fury drain fitted from combat logs (SimulationCraft, 12.1): 15 + 1.4 * e^(0.0775 * seconds) Fury per second,
     // 10 Fury per second in the first second, a tenth of that out of combat or while channeling Void Ray or casting
-    // Collapsing Star. Like retail it is taken 2 Fury at a time, so the bar drains smoothly.
+    // Collapsing Star, shortly after Voidblade and The Hunt with Voidrush and during crowd control with Grim Focus. Like retail it is taken 2 Fury at a time, so the bar drains smoothly.
     double GetDrainPerSecond(Unit const* target) const
     {
-        double drain = _drainSeconds < 1 ? 10.0 : 15.0 + 1.4 * std::exp(0.0775 * _drainSeconds);
+        double drain = _drainSeconds < 1 ? 10.0 : (15.0 + 1.4 * std::exp(0.0775 * _drainSeconds)) * GetDrainMultiplier(target);
         if (IsDrainReduced(target))
             drain *= 0.1;
         return drain;
@@ -4470,6 +4709,36 @@ private:
     std::set<uint32> _voidsurgeSpells;
     uint32 _generation = 0;
     static inline uint32 NextGeneration = 0;
+};
+
+// 1272422 - Voidrush (attached to 1245412 - Voidblade, 1245483 - Pierce the Veil, 1246167 - The Hunt and 1259431 - Predator's Wake)
+class spell_dh_voidrush : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_DH_VOIDRUSH_TALENT, SPELL_DH_VOIDRUSH_BUFF });
+    }
+
+    bool Load() override
+    {
+        return GetCaster()->HasAura(SPELL_DH_VOIDRUSH_TALENT) && GetCaster()->HasAura(SPELL_DH_VOID_METAMORPHOSIS_BUFF);
+    }
+
+    void HandleAfterCast() const
+    {
+        // durations measured by SimulationCraft, 1 sec for The Hunt and half a second for Voidblade
+        bool const isVoidblade = m_scriptSpellId == SPELL_DH_VOIDBLADE || m_scriptSpellId == SPELL_DH_PIERCE_THE_VEIL;
+        GetCaster()->CastSpell(GetCaster(), SPELL_DH_VOIDRUSH_BUFF, CastSpellExtraArgsInit{
+            .TriggerFlags = DevourerSouls::TriggerFlags,
+            .TriggeringSpell = GetSpell(),
+            .SpellValueOverrides = { { SPELLVALUE_DURATION, isVoidblade ? 500 : 1000 } }
+        });
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(spell_dh_voidrush::HandleAfterCast);
+    }
 };
 
 // 1221150 - Collapsing Star
@@ -7985,10 +8254,13 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_a_fire_inside_damage);
     RegisterSpellScript(spell_dh_burn_it_out);
     RegisterSpellScript(spell_dh_burning_hatred);
+    RegisterSpellScript(spell_dh_burning_wound);
+    RegisterSpellScript(spell_dh_burning_wound_talent);
     RegisterSpellScript(spell_dh_calcified_spikes);
     RegisterSpellScript(spell_dh_calcified_spikes_periodic);
     RegisterSpellScript(spell_dh_chaos_brand);
     RegisterSpellScript(spell_dh_chaos_brand_debuff);
+    RegisterSpellScript(spell_dh_chaos_nova);
     RegisterSpellScript(spell_dh_chaos_strike);
     RegisterSpellScript(spell_dh_chaos_strike_initial);
     RegisterSpellScript(spell_dh_chaos_theory);
@@ -8008,6 +8280,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_darkglare_boon);
     RegisterSpellScript(spell_dh_darkness);
     RegisterSpellScript(spell_dh_deflecting_spikes);
+    RegisterSpellScript(spell_dh_deflecting_dance);
     RegisterSpellScriptWithArgs(spell_dh_demonic, "spell_dh_demonic_havoc", SPELL_DH_METAMORPHOSIS_TRANSFORM);
     RegisterSpellScriptWithArgs(spell_dh_demonic, "spell_dh_demonic_vengeance", SPELL_DH_METAMORPHOSIS_VENGEANCE_TRANSFORM);
     RegisterSpellScript(spell_dh_demonic_appetite);
@@ -8033,6 +8306,8 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_felblade_charge);
     RegisterSpellScript(spell_dh_felblade_cooldown_reset_proc);
     RegisterSpellScript(spell_dh_fiery_brand);
+    RegisterSpellScript(spell_dh_final_breath);
+    RegisterSpellScript(spell_dh_first_in_last_out);
     RegisterSpellScript(spell_dh_first_blood);
     RegisterSpellScript(spell_dh_focused_ray);
     RegisterSpellScript(spell_dh_furious_gaze);
@@ -8114,6 +8389,7 @@ void AddSC_demon_hunter_spell_scripts()
     RegisterSpellScript(spell_dh_devourer_soul_consumed);
     RegisterSpellScript(spell_dh_void_metamorphosis);
     RegisterSpellScript(spell_dh_void_metamorphosis_buff);
+    RegisterSpellScript(spell_dh_voidrush);
     RegisterSpellScript(spell_dh_collapsing_star);
     RegisterSpellScript(spell_dh_devour);
     RegisterSpellScript(spell_dh_entropy);

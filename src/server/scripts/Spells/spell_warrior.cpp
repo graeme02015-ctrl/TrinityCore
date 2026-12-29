@@ -54,6 +54,7 @@ enum WarriorSpells
     SPELL_WARRIOR_BATTLE_STANCE                           = 386164,
     SPELL_WARRIOR_BERSERK                                 = 1269349,
     SPELL_WARRIOR_BERSERKER_STANCE                        = 386196,
+    SPELL_WARRIOR_BEST_SERVED_COLD                        = 202560,
     SPELL_WARRIOR_BLADESTORM                              = 227847,
     SPELL_WARRIOR_BLADESTORM_PERIODIC_WHIRLWIND           = 50622,
     SPELL_WARRIOR_BLADESTORM_SLAYER                       = 446035,
@@ -4302,13 +4303,44 @@ class spell_warr_rend : public SpellScript
 // 5301 - Revenge Trigger
 class spell_warr_revenge_trigger : public AuraScript
 {
-    bool CheckProc(ProcEventInfo const& eventInfo) const
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_WARRIOR_REVENGE_FREE })
+            && ValidateSpellEffect({ { SPELL_WARRIOR_BEST_SERVED_COLD, EFFECT_2 } });
+    }
+
+    static bool IsTriggeringAttack(Unit const* warrior, ProcEventInfo const& eventInfo)
     {
         // auto attacks that hit, or dodged and parried attacks of others
-        if (eventInfo.GetActor() == GetTarget())
+        if (eventInfo.GetActor() == warrior)
             return (eventInfo.GetHitMask() & (PROC_HIT_NORMAL | PROC_HIT_CRITICAL | PROC_HIT_BLOCK | PROC_HIT_ABSORB)) != 0;
 
         return (eventInfo.GetHitMask() & (PROC_HIT_DODGE | PROC_HIT_PARRY)) != 0;
+    }
+
+    bool CheckProc(ProcEventInfo const& eventInfo) const
+    {
+        Unit* warrior = GetTarget();
+        if (!IsTriggeringAttack(warrior, eventInfo))
+            return false;
+
+        AuraEffect const* bestServedCold = warrior->GetAuraEffect(SPELL_WARRIOR_BEST_SERVED_COLD, EFFECT_2);
+        if (!bestServedCold)
+            return true;
+
+        // Best Served Cold: roll the additional chance here, the normal chance is rolled by the core afterwards
+        Aura* trigger = GetAura();
+        float chance = trigger->CalcPPMProcChance(warrior);
+        if (chance >= 100.0f || !roll_chance(CalculatePct(chance, float(bestServedCold->GetAmount())) / (100.0f - chance) * 100.0f))
+            return true;
+
+        TimePoint now = GameTime::Now();
+        if (SpellProcEntry const* procEntry = sSpellMgr->GetSpellProcEntry(GetSpellInfo()))
+            trigger->AddProcCooldown(procEntry, now);
+        trigger->SetLastProcAttemptTime(now);
+        trigger->SetLastProcSuccessTime(now);
+        warrior->CastSpell(warrior, SPELL_WARRIOR_REVENGE_FREE, TRIGGERED_FULL_MASK);
+        return false;
     }
 
     void Register() override

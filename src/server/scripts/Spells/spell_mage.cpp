@@ -68,6 +68,7 @@ enum MageSpells
     SPELL_MAGE_ARCANE_MISSILES_DAMAGE        = 7268,
     SPELL_MAGE_ARCANE_ORB                    = 153626,
     SPELL_MAGE_ARCANE_ORB_DAMAGE             = 153640,
+    SPELL_MAGE_ARCANE_INTELLECT              = 1459,
     SPELL_MAGE_ARCANE_PHOENIX                = 448659,
     SPELL_MAGE_ARCANE_PULSE_ECHO             = 1243460,
     SPELL_MAGE_ARCANE_PULSE_ENERGIZE         = 1295977,
@@ -149,6 +150,7 @@ enum MageSpells
     SPELL_MAGE_FIRED_UP_1                    = 1257343,
     SPELL_MAGE_FIRED_UP_BUFF                 = 1257350,
     SPELL_MAGE_FIRESTARTER                   = 205026,
+    SPELL_MAGE_FIRES_IRE                     = 450831,
     SPELL_MAGE_FIRE_121_CLASS_SET_2PC        = 1296583,
     SPELL_MAGE_FIRE_BLAST                    = 108853,
     SPELL_MAGE_FLAMESTRIKE                   = 2120,
@@ -228,6 +230,7 @@ enum MageSpells
     SPELL_MAGE_INCANTERS_FLOW                = 116267,
     SPELL_MAGE_INFLAME                       = 417467,
     SPELL_MAGE_INFUSED_SPLINTERS             = 1261080,
+    SPELL_MAGE_INSPIRED_INTELLECT            = 458437,
     SPELL_MAGE_INTENSIFYING_FLAME            = 416714,
     SPELL_MAGE_INTENSIFYING_FLAME_DAMAGE     = 419800,
     SPELL_MAGE_INTUITION                     = 1223797,
@@ -236,6 +239,7 @@ enum MageSpells
     SPELL_MAGE_ISOTHERMIC_COMET_STORM_DAMAGE = 438609,
     SPELL_MAGE_ISOTHERMIC_CORE               = 431095,
     SPELL_MAGE_ISOTHERMIC_METEOR             = 438607,
+    SPELL_MAGE_LESSONS_IN_DEBILITATION       = 449627,
     SPELL_MAGE_LIVING_BOMB_EXPLOSION         = 44461,
     SPELL_MAGE_LIVING_BOMB_PERIODIC          = 217694,
     SPELL_MAGE_LOOK_AGAIN                    = 444756,
@@ -1746,6 +1750,43 @@ class spell_mage_arcane_intellect : public SpellScript
     }
 };
 
+// 1459 - Arcane Intellect
+class spell_mage_arcane_intellect_bonus : public AuraScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_MAGE_INSPIRED_INTELLECT, EFFECT_0 } });
+    }
+
+    void CalculateIntellect(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& /*canBeRecalculated*/) const
+    {
+        // Inspired Intellect only improves the mage's own buff
+        if (GetUnitOwner()->GetGUID() == GetCasterGUID())
+            amount += Mage::GetTalentValue(GetUnitOwner(), SPELL_MAGE_INSPIRED_INTELLECT, EFFECT_0);
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_mage_arcane_intellect_bonus::CalculateIntellect, EFFECT_0, SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE);
+    }
+};
+
+// 458437 - Inspired Intellect
+class spell_mage_inspired_intellect : public AuraScript
+{
+    void UpdateArcaneIntellect(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    {
+        if (Aura* arcaneIntellect = GetTarget()->GetAura(SPELL_MAGE_ARCANE_INTELLECT, GetTarget()->GetGUID()))
+            arcaneIntellect->RecalculateAmountOfEffects();
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(spell_mage_inspired_intellect::UpdateArcaneIntellect, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(spell_mage_inspired_intellect::UpdateArcaneIntellect, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+    }
+};
+
 // 5143 - Arcane Missiles
 class spell_mage_arcane_missiles : public SpellScript
 {
@@ -2011,6 +2052,7 @@ class spell_mage_arcane_phoenix : public AuraScript
             if (TempSummon* summon = phoenix->ToTempSummon())
                 summon->SetTempSummonType(TEMPSUMMON_MANUAL_DESPAWN);
 
+        StealSpell();
         CastRandomSpell();
     }
 
@@ -2025,6 +2067,9 @@ class spell_mage_arcane_phoenix : public AuraScript
             phoenix->DespawnOrUnsummon();
 
         Unit* mage = GetTarget();
+        if (GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_EXPIRE)
+            StealSpell();
+
         if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE || Mage::GetSpecialization(mage) != ChrSpecialization::MageArcane)
             return;
 
@@ -2043,6 +2088,33 @@ class spell_mage_arcane_phoenix : public AuraScript
                 return controlled->ToCreature();
 
         return nullptr;
+    }
+
+    // Lessons in Debilitation, prefers the target of the mage
+    void StealSpell() const
+    {
+        static constexpr float StealRange = 40.0f;
+
+        Unit* mage = GetTarget();
+        if (!mage->HasAura(SPELL_MAGE_LESSONS_IN_DEBILITATION))
+            return;
+
+        std::vector<Unit*> targets = Mage::GetEnemiesAround(mage, mage, StealRange);
+        std::erase_if(targets, [&](Unit const* target)
+        {
+            if (!mage->IsInCombatWith(target))
+                return true;
+
+            DispelChargesList stealable;
+            target->GetDispellableAuraList(mage, SpellInfo::GetDispelMask(DISPEL_MAGIC), stealable);
+            return std::ranges::none_of(stealable, [](DispelableAura const& aura) { return !aura.GetAura()->GetSpellInfo()->HasAttribute(SPELL_ATTR4_CANNOT_BE_STOLEN); });
+        });
+
+        if (targets.empty())
+            return;
+
+        auto selected = std::ranges::find(targets, mage->GetTarget(), [](Unit const* target) { return target->GetGUID(); });
+        mage->CastSpell(selected != targets.end() ? *selected : targets.front(), SPELL_MAGE_SPELLSTEAL, TRIGGERED_FULL_MASK);
     }
 
     void CastRandomSpell()
@@ -2611,6 +2683,13 @@ class spell_mage_combustion : public AuraScript
 
         Mage::SummonArcanePhoenix(mage, Milliseconds(GetDuration()));
         Mage::TriggerExplosivePotential(mage);
+        UpdateFiresIre(mage);
+    }
+
+    static void UpdateFiresIre(Unit* mage)
+    {
+        if (AuraEffect* firesIre = mage->GetAuraEffect(SPELL_MAGE_FIRES_IRE, EFFECT_1))
+            firesIre->RecalculateAmount();
     }
 
     void HandlePeriodic(AuraEffect const* /*aurEff*/)
@@ -2625,6 +2704,7 @@ class spell_mage_combustion : public AuraScript
     {
         Unit* mage = GetTarget();
         mage->RemoveAurasDueToSpell(SPELL_MAGE_FIERY_RUSH);
+        UpdateFiresIre(mage);
 
         if (GetTargetApplication()->GetRemoveMode() != AURA_REMOVE_BY_EXPIRE)
             return;
@@ -3193,6 +3273,29 @@ class spell_mage_fireball : public SpellScript
         CalcDamage += SpellCalcDamageFn(spell_mage_fireball::CalculateDamage);
         AfterHit += SpellHitFn(spell_mage_fireball::HandleAfterHit);
         AfterCast += SpellCastFn(spell_mage_fireball::HandleAfterCast);
+    }
+};
+
+// 450831 - Fire's Ire
+class spell_mage_fires_ire : public AuraScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_2 } })
+            && ValidateSpellInfo({ SPELL_MAGE_COMBUSTION });
+    }
+
+    void CalculateCritDamage(AuraEffect const* /*aurEff*/, SpellEffectValue& amount, bool& canBeRecalculated) const
+    {
+        // stored in thousandths of a percent and only active during Combustion
+        canBeRecalculated = true;
+        AuraEffect const* critDamage = GetEffect(EFFECT_2);
+        amount = critDamage && GetUnitOwner()->HasAura(SPELL_MAGE_COMBUSTION) ? critDamage->GetAmount() / 1000 : 0;
+    }
+
+    void Register() override
+    {
+        DoEffectCalcAmount += AuraEffectCalcAmountFn(spell_mage_fires_ire::CalculateCritDamage, EFFECT_1, SPELL_AURA_ADD_PCT_MODIFIER);
     }
 };
 
@@ -6002,6 +6105,7 @@ void AddSC_mage_spell_scripts()
     RegisterSpellScript(spell_mage_arcane_familiar);
     RegisterSpellScript(spell_mage_arcane_familiar_assault);
     RegisterSpellScript(spell_mage_arcane_intellect);
+    RegisterSpellScript(spell_mage_arcane_intellect_bonus);
     RegisterSpellAndAuraScriptPair(spell_mage_arcane_missiles, spell_mage_arcane_missiles_aura);
     RegisterSpellScript(spell_mage_arcane_missiles_damage);
     RegisterSpellScript(spell_mage_arcane_orb);
@@ -6036,6 +6140,7 @@ void AddSC_mage_spell_scripts()
     RegisterSpellScript(spell_mage_fevered_incantation);
     RegisterSpellScript(spell_mage_fire_blast);
     RegisterSpellScript(spell_mage_fireball);
+    RegisterSpellScript(spell_mage_fires_ire);
     RegisterSpellScript(spell_mage_firestarter_dots);
     RegisterSpellScript(spell_mage_flame_patch);
     RegisterAreaTriggerAI(at_mage_flame_patch);
@@ -6070,6 +6175,7 @@ void AddSC_mage_spell_scripts()
     RegisterSpellScript(spell_mage_improved_scorch);
     RegisterSpellScript(spell_mage_incantation_of_swiftness);
     RegisterSpellScript(spell_mage_incanters_flow);
+    RegisterSpellScript(spell_mage_inspired_intellect);
     RegisterSpellScript(spell_mage_living_bomb);
     RegisterSpellScript(spell_mage_living_bomb_explosion);
     RegisterSpellScript(spell_mage_living_bomb_periodic);
