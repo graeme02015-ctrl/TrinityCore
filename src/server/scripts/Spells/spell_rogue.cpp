@@ -3133,8 +3133,10 @@ class spell_rog_regicides_reward : public AuraScript
 // 360194 - Deathmark
 class spell_rog_deathmark : public AuraScript
 {
-    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
+        _energyGiven = GetEnergySoFar();
+
         Unit* rogue = GetCaster();
         if (!rogue)
             return;
@@ -3147,16 +3149,39 @@ class spell_rog_deathmark : public AuraScript
             Rogue::TriggerEdgeCase(rogue, GetTarget());
     }
 
-    // the energy is spread over the whole duration
-    void HandlePeriodic(AuraEffect const* aurEff) const
+    // the energy is spread over the whole duration, haste adds ticks but no energy
+    int32 GetEnergySoFar() const
     {
-        if (Unit* rogue = GetCaster())
-            if (AuraEffect const* energy = GetEffect(EFFECT_2))
-                Rogue::GiveEnergy(rogue, GetId(), int32(energy->GetAmount() * aurEff->GetPeriod() / std::max(GetSpellInfo()->GetDuration(), 1)));
+        AuraEffect const* energy = GetEffect(EFFECT_2);
+        int32 duration = GetSpellInfo()->GetDuration();
+        if (!energy || duration <= 0)
+            return 0;
+
+        return int32(energy->GetAmount() * std::clamp(duration - GetDuration(), 0, duration) / duration);
     }
 
-    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/) const
+    void GiveEnergySoFar()
     {
+        int32 energy = GetEnergySoFar();
+        if (energy <= _energyGiven)
+            return;
+
+        if (Unit* rogue = GetCaster())
+            Rogue::GiveEnergy(rogue, GetId(), energy - _energyGiven);
+
+        _energyGiven = energy;
+    }
+
+    void HandlePeriodic(AuraEffect const* /*aurEff*/)
+    {
+        GiveEnergySoFar();
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (GetTargetApplication()->GetRemoveMode() == AURA_REMOVE_BY_EXPIRE)
+            GiveEnergySoFar();
+
         if (Unit* rogue = GetCaster())
             if (rogue->HasAura(SPELL_ROGUE_LINGERING_DARKNESS))
                 Rogue::GiveBuff(rogue, SPELL_ROGUE_LINGERING_DARKNESS_BUFF);
@@ -3168,6 +3193,8 @@ class spell_rog_deathmark : public AuraScript
         OnEffectPeriodic += AuraEffectPeriodicFn(spell_rog_deathmark::HandlePeriodic, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE);
         AfterEffectRemove += AuraEffectRemoveFn(spell_rog_deathmark::HandleRemove, EFFECT_0, SPELL_AURA_PERIODIC_DAMAGE, AURA_EFFECT_HANDLE_REAL);
     }
+
+    int32 _energyGiven = 0;
 };
 
 // 421976 - Caustic Spatter, only on one target at a time
