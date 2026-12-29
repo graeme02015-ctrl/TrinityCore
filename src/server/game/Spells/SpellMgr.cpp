@@ -5812,6 +5812,23 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, 1680, EFFECT_0, {}, {});
     });
 
+    // Goremaw's Bite
+    ApplySpellFix({ 426593 }, [](SpellInfo* spellInfo)
+    {
+        // uses the attack power of both weapons
+        spellInfo->AttributesEx3 &= ~SPELL_ATTR3_REQUIRES_OFF_HAND_WEAPON;
+    });
+
+    // Deathmark
+    ApplySpellFix({ 360194 }, [](SpellInfo* spellInfo)
+    {
+        // the damage taken effect is for the enemy, not for its group
+        ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
+        {
+            spellEffectInfo->Effect = SPELL_EFFECT_APPLY_AURA;
+        });
+    });
+
     // Champion's Spear
     // Champion's Leap
     ApplySpellFix({ 376080, 1271985 }, [](SpellInfo* spellInfo)
