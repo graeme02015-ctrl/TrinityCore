@@ -4213,9 +4213,7 @@ class spell_hun_stampede_aura : public AuraScript
         if (!beast)
             return;
 
-        Position end = getPoint(BeastSpeed * FloatMilliseconds(BeastDuration).count() / float(IN_MILLISECONDS) - BeastStartDistance);
-        std::array<G3D::Vector3, 2> path = { G3D::Vector3(start.m_positionX, start.m_positionY, start.m_positionZ), G3D::Vector3(end.m_positionX, end.m_positionY, end.m_positionZ) };
-        beast->InitSplines(path, BeastSpeed, false);
+        beast->InitSplineAlongGround(angle, BeastSpeed * FloatMilliseconds(BeastDuration).count() / float(IN_MILLISECONDS), BeastSpeed, false);
     }
 
     void SendBeasts(Unit* hunter, Unit const* target) const

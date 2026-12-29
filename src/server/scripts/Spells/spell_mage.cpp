@@ -522,15 +522,7 @@ static void LaunchOrb(AreaTrigger* orb, float distance)
     if (Unit const* caster = orb->GetCaster())
         orb->SetOrientation(caster->GetOrientation());
 
-    Position destination = orb->GetPosition();
-    orb->MovePositionToFirstCollision(destination, distance, 0.0f);
-
-    std::array<G3D::Vector3, 2> path =
-    {{
-        { orb->GetPositionX(), orb->GetPositionY(), orb->GetPositionZ() },
-        { destination.GetPositionX(), destination.GetPositionY(), destination.GetPositionZ() }
-    }};
-    orb->InitSplines(path);
+    orb->InitSplineAlongGround(orb->GetOrientation(), distance);
 }
 
 static Unit* GetAttackTarget(Unit const* mage)
@@ -3743,13 +3735,23 @@ private:
         if (distance < 1.0f)
             return;
 
+        // catches up with distant targets, then moves slowly through them
+        Optional<float> speed;
+        if (distance <= PursuitSlowdownDistance)
+            speed = PursuitSpeed;
+
+        if (!target->IsFlying())
+        {
+            at->InitSplineAlongGround(at->GetAbsoluteAngle(target), distance, speed, false);
+            return;
+        }
+
         std::array<G3D::Vector3, 2> path =
         {{
             { at->GetPositionX(), at->GetPositionY(), at->GetPositionZ() },
-            { target->GetPositionX(), target->GetPositionY(), target->GetPositionZ() + 1.0f }
+            { target->GetPositionX(), target->GetPositionY(), target->GetPositionZ() }
         }};
-        // catches up with distant targets, then moves slowly through them
-        at->InitSplines(path, distance > PursuitSlowdownDistance ? Optional<float>() : PursuitSpeed, false);
+        at->InitSplines(path, speed, false);
     }
 
     TaskScheduler _scheduler;
