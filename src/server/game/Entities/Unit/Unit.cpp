@@ -12719,8 +12719,8 @@ void Unit::UpdateLeech()
         return;
     }
 
-    int32 heal = int32(m_leechedHealth);
-    m_leechedHealth -= heal;
+    SpellEffectValue heal = std::floor(m_leechedHealth);
+    m_leechedHealth -= float(heal);
     CastSpell(this, SPELL_LEECH_HEAL, CastSpellExtraArgsInit{
         .TriggerFlags = TRIGGERED_FULL_MASK | TRIGGERED_DONT_REPORT_CAST_ERROR,
         .SpellValueOverrides = { { SPELLVALUE_BASE_POINT0, heal } }
