@@ -3461,7 +3461,8 @@ class spell_mage_frostbolt : public SpellScript
 
     bool Validate(SpellInfo const* /*spell*/) override
     {
-        return ValidateSpellInfo({ SPELL_MAGE_FROSTFIRE_BOLT, SPELL_MAGE_FROSTFIRE_EMPOWERMENT, SPELL_MAGE_FINGERS_OF_FROST, SPELL_MAGE_BRAIN_FREEZE });
+        return ValidateSpellInfo({ SPELL_MAGE_FROSTFIRE_BOLT, SPELL_MAGE_FROSTFIRE_EMPOWERMENT, SPELL_MAGE_FINGERS_OF_FROST, SPELL_MAGE_BRAIN_FREEZE })
+            && ValidateSpellEffect({ { SPELL_MAGE_SPLITTING_ICE, EFFECT_1 } });
     }
 
     void HandleOnCast()
@@ -3469,9 +3470,17 @@ class spell_mage_frostbolt : public SpellScript
         if (GetSpellInfo()->Id != SPELL_MAGE_FROSTFIRE_BOLT || !GetCaster()->HasAura(SPELL_MAGE_FROSTFIRE_EMPOWERMENT))
             return;
 
-        // passed on to damage spell
         _empowered = true;
-        GetSpell()->m_customArg = MageSpellModifiers{ .FrostfireEmpowerment = true };
+    }
+
+    void HandleHitTarget(SpellEffIndex /*effIndex*/) const
+    {
+        // passed on to damage spell
+        MageSpellModifiers modifiers = { .FrostfireEmpowerment = _empowered };
+        if (GetHitUnit() != GetExplTargetUnit())
+            ApplyPct(modifiers.DamagePct, Mage::GetTalentValue(GetCaster(), SPELL_MAGE_SPLITTING_ICE, EFFECT_1));
+
+        GetSpell()->m_customArg = modifiers;
     }
 
     void HandleAfterCast() const
@@ -3492,6 +3501,7 @@ class spell_mage_frostbolt : public SpellScript
     void Register() override
     {
         OnCast += SpellCastFn(spell_mage_frostbolt::HandleOnCast);
+        OnEffectHitTarget += SpellEffectFn(spell_mage_frostbolt::HandleHitTarget, EFFECT_0, SPELL_EFFECT_TRIGGER_MISSILE);
         AfterCast += SpellCastFn(spell_mage_frostbolt::HandleAfterCast);
     }
 
@@ -3515,10 +3525,10 @@ class spell_mage_frostbolt_damage : public SpellScript
 
     void CalculateDamage(SpellEffectInfo const& /*spellEffectInfo*/, Unit const* victim, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
     {
-        for (int32 i = GetSpellValue()->ParentSpellTargetIndex.value_or(0); i > 0; --i)
-            ApplyPct(pctMod, Mage::GetTalentValue(GetCaster(), SPELL_MAGE_SPLITTING_ICE, EFFECT_1));
+        MageSpellModifiers modifiers = Mage::GetModifiers(GetSpell());
+        ApplyPct(pctMod, modifiers.DamagePct);
 
-        if (Mage::GetModifiers(GetSpell()).FrostfireEmpowerment)
+        if (modifiers.FrostfireEmpowerment)
             AddPct(pctMod, Mage::GetSpellValue(GetCaster(), SPELL_MAGE_FROSTFIRE_EMPOWERMENT, EFFECT_2));
 
         if (IsFireSpell())
