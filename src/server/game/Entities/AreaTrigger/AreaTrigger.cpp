@@ -1553,6 +1553,65 @@ void AreaTrigger::InitSplines(std::span<G3D::Vector3 const> splinePoints, Option
     }
 }
 
+void AreaTrigger::InitSplineAlongGround(float absoluteAngle, float distance, Optional<float> overrideSpeed /*= {}*/, Optional<bool> speedIsTimeInSeconds /*= {}*/)
+{
+    static constexpr float StepLength = 1.0f;
+    static constexpr int32 StepsPerPoint = 3;
+    static constexpr float MaxStepHeight = 1.2f;            // about 60 degrees, together with Z_OFFSET_FIND_HEIGHT
+    static constexpr float MaxHeightAboveGround = 5.0f;     // moves horizontally when it starts higher
+    static constexpr float LineOfSightHeight = 1.5f;
+
+    Position current = GetPosition();
+    float ground = INVALID_HEIGHT;
+    float surface = GetMapWaterOrGroundLevel(current.GetPositionX(), current.GetPositionY(), current.GetPositionZ(), &ground);
+    bool underWater = surface > ground && current.GetPositionZ() < surface - LineOfSightHeight;
+    float height = ground > INVALID_HEIGHT ? std::max(current.GetPositionZ() - (underWater ? ground : surface), 0.0f) : 0.0f;
+    bool airborne = ground <= INVALID_HEIGHT || height > MaxHeightAboveGround;
+
+    std::vector<G3D::Vector3> path = { PositionToVector3(current) };
+    int32 steps = std::max(int32(std::ceil(distance / StepLength)), 1);
+    float stepLength = distance / float(steps);
+    Position previousPoint = current;
+    for (int32 i = 1; i <= steps; ++i)
+    {
+        Position next = current;
+        next.m_positionX += std::cos(absoluteAngle) * stepLength;
+        next.m_positionY += std::sin(absoluteAngle) * stepLength;
+        if (!next.IsPositionValid())
+            break;
+
+        float searchZ = current.GetPositionZ() + MaxStepHeight - (airborne ? 0.0f : height);
+        float nextGround = INVALID_HEIGHT;
+        float nextSurface = GetMapWaterOrGroundLevel(next.GetPositionX(), next.GetPositionY(), searchZ, &nextGround);
+        if (!airborne)
+        {
+            if (nextGround <= INVALID_HEIGHT)
+                break;                                      // too steep
+
+            // glides down from edges
+            next.m_positionZ = std::max((underWater ? nextGround : nextSurface) + height, current.GetPositionZ() - 2.0f * stepLength);
+        }
+        else if (nextGround > INVALID_HEIGHT)
+            next.m_positionZ = std::max(next.GetPositionZ(), nextGround);
+
+        if (i % StepsPerPoint == 0 || i == steps)
+        {
+            if (!GetMap()->isInLineOfSight(GetPhaseShift(),
+                previousPoint.GetPositionX(), previousPoint.GetPositionY(), previousPoint.GetPositionZ() + LineOfSightHeight,
+                next.GetPositionX(), next.GetPositionY(), next.GetPositionZ() + LineOfSightHeight,
+                LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::M2))
+                break;
+
+            path.push_back(PositionToVector3(next));
+            previousPoint = next;
+        }
+
+        current = next;
+    }
+
+    InitSplines(path, overrideSpeed, speedIsTimeInSeconds);
+}
+
 uint32 AreaTrigger::GetElapsedTimeForMovement() const
 {
     uint32 now = GameTime::GetGameTimeMS();

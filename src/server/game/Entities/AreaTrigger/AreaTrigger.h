@@ -203,6 +203,8 @@ class TC_GAME_API AreaTrigger final : public WorldObject, public GridObject<Area
         float GetMaxSearchRadius() const;
         void InitSplineOffsets(std::span<Position const> offsets, Optional<float> overrideSpeed = {}, Optional<bool> speedIsTimeInSeconds = {});
         void InitSplines(std::span<G3D::Vector3 const> splinePoints, Optional<float> overrideSpeed = {}, Optional<bool> speedIsTimeInSeconds = {});
+        // Moves in a straight line that follows hills and dips, stops at obstacles
+        void InitSplineAlongGround(float absoluteAngle, float distance, Optional<float> overrideSpeed = {}, Optional<bool> speedIsTimeInSeconds = {});
         bool HasSplines() const { return _spline != nullptr; }
         ::Movement::Spline<float> const& GetSpline() const { return *_spline; }
         uint32 GetElapsedTimeForMovement() const;
